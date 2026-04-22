@@ -3,6 +3,7 @@ import { useCanvasGame, readPlayerInput, TouchControls, makeTouchState, Scoreboa
 import { useGameLoop } from "@/lib/useGameLoop";
 import { PLAYER_COLORS } from "@/lib/constants";
 import { drawStickman } from "@/lib/draw";
+import { drawRock, drawBarrel } from "@/lib/scenery";
 
 /**
  * Hot Bomb: Players move in arena. One player holds the bomb (fuse counting down).
@@ -136,6 +137,15 @@ export default function HotBomb({ playerCount = 4, humanCount = 1, teamMode, onF
     ctx.fillStyle = "rgba(0,0,0,.1)";
     for (let y = 0; y < H; y += 30) for (let x = (y / 30) % 2 ? 0 : 15; x < W; x += 30) {
       ctx.fillRect(x, y, 15, 15);
+    }
+    // Scattered rocks and barrels for atmosphere
+    drawRock(ctx, 120, 150, 1); drawRock(ctx, W - 120, 180, 0.9);
+    drawRock(ctx, W / 2 - 40, H - 100, 1.2); drawRock(ctx, 200, H - 80, 0.8);
+    drawBarrel(ctx, 300, H / 2); drawBarrel(ctx, W - 300, H / 2);
+    // Danger zone rings (decorative)
+    ctx.strokeStyle = "rgba(255,255,255,.2)"; ctx.lineWidth = 3;
+    for (let r = 60; r < 400; r += 80) {
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, r, 0, Math.PI * 2); ctx.stroke();
     }
 
     // Players

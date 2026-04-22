@@ -3,6 +3,7 @@ import { useCanvasGame, readPlayerInput, TouchControls, makeTouchState, Scoreboa
 import { useGameLoop } from "@/lib/useGameLoop";
 import { PLAYER_COLORS } from "@/lib/constants";
 import { drawStickman } from "@/lib/draw";
+import { makeScenery, renderScenery, drawCloud, drawBird } from "@/lib/scenery";
 
 /**
  * Side-view sword fight with gravity. Last stickman standing wins.
@@ -32,6 +33,9 @@ export default function SwordFight({ playerCount = 4, humanCount = 1, teamMode, 
         { x: W * 0.6, y: groundY - 120, w: 140, h: 16 },
         { x: W / 2 - 70, y: groundY - 220, w: 140, h: 16 },
       ],
+      clouds: Array.from({ length: 5 }, (_, i) => ({ x: i * W / 5, y: 30 + i * 18, s: 0.8 + Math.random() * 0.5, vx: 8 + Math.random() * 10 })),
+      birds: Array.from({ length: 3 }, (_, i) => ({ x: -40 - i * 100, y: 60 + i * 25, v: 30 + Math.random() * 20 })),
+      bgTrees: Array.from({ length: 8 }, (_, i) => ({ x: (i + 1) * W / 9, s: 0.8 + Math.random() * 0.5 })),
       finished: false,
     };
   }, [size.w, size.h, playerCount, teamMode]);
@@ -126,15 +130,53 @@ export default function SwordFight({ playerCount = 4, humanCount = 1, teamMode, 
     const ctx = cv.getContext("2d");
     // Sky gradient
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, "#7ec8e3"); g.addColorStop(1, "#b3e0ff");
+    g.addColorStop(0, "#7ec8e3"); g.addColorStop(0.7, "#b3e0ff"); g.addColorStop(1, "#ffe0b0");
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // Sun
+    ctx.fillStyle = "#fff176"; ctx.beginPath(); ctx.arc(W - 100, 80, 40, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(255,241,118,.3)"; ctx.beginPath(); ctx.arc(W - 100, 80, 60, 0, Math.PI * 2); ctx.fill();
+    // Moving clouds
+    for (const c of s.clouds) {
+      c.x += c.vx * dt; if (c.x > W + 60) c.x = -60;
+      drawCloud(ctx, c.x, c.y, c.s);
+    }
+    // Flying birds
+    for (const b of s.birds) {
+      b.x += b.v * dt; if (b.x > W + 40) b.x = -40;
+      drawBird(ctx, b.x, b.y, performance.now() / 1000);
+    }
+    // Distant hills
+    ctx.fillStyle = "#9ccc65";
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    for (let x = 0; x < W; x += 60) ctx.lineTo(x, groundY - 40 - Math.sin(x * 0.02) * 20);
+    ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#689f38";
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    for (let x = 0; x < W; x += 80) ctx.lineTo(x, groundY - 20 - Math.cos(x * 0.03) * 14);
+    ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+    // Background trees
+    const { drawTree } = require("@/lib/scenery");
+    for (const tr of s.bgTrees) drawTree(ctx, tr.x, groundY - 10, tr.s);
     // Ground
     ctx.fillStyle = "#6d4c41"; ctx.fillRect(0, groundY, W, H - groundY);
     ctx.fillStyle = "#8bc34a"; ctx.fillRect(0, groundY, W, 14);
+    // Grass tufts
+    ctx.strokeStyle = "#558b2f"; ctx.lineWidth = 2;
+    for (let x = 10; x < W; x += 18) {
+      ctx.beginPath();
+      ctx.moveTo(x, groundY + 4); ctx.lineTo(x + 2, groundY - 2);
+      ctx.moveTo(x + 4, groundY + 4); ctx.lineTo(x + 6, groundY - 1);
+      ctx.stroke();
+    }
 
     for (const pl of platforms) {
       ctx.fillStyle = "#6d4c41"; ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
       ctx.fillStyle = "#8bc34a"; ctx.fillRect(pl.x, pl.y, pl.w, 4);
+      // planks
+      ctx.strokeStyle = "#3e2723"; ctx.lineWidth = 1;
+      for (let k = 0; k < pl.w; k += 20) { ctx.beginPath(); ctx.moveTo(pl.x + k, pl.y + 4); ctx.lineTo(pl.x + k, pl.y + pl.h); ctx.stroke(); }
     }
 
     for (let i = 0; i < players.length; i++) {

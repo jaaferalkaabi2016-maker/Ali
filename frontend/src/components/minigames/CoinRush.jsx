@@ -3,6 +3,7 @@ import { useCanvasGame, readPlayerInput, TouchControls, makeTouchState, Scoreboa
 import { useGameLoop } from "@/lib/useGameLoop";
 import { PLAYER_COLORS } from "@/lib/constants";
 import { drawStickman } from "@/lib/draw";
+import { drawFlag, drawBush } from "@/lib/scenery";
 
 /**
  * Coin Rush: arena with coins spawning. Player with most coins at timeout wins.
@@ -120,8 +121,29 @@ export default function CoinRush({ playerCount = 4, humanCount = 1, teamMode, on
     cv.width = W; cv.height = H;
     const ctx = cv.getContext("2d");
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, "#ffd54f"); g.addColorStop(1, "#ffb300");
+    g.addColorStop(0, "#ffd54f"); g.addColorStop(1, "#ff9800");
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // Arena boundary (circus-style stripes)
+    ctx.lineWidth = 8;
+    const dash = 40;
+    for (let side = 0; side < 4; side++) {
+      for (let k = 0; k < (side % 2 === 0 ? W : H); k += dash) {
+        ctx.strokeStyle = Math.floor(k / dash) % 2 === 0 ? "#d84315" : "#fff";
+        ctx.beginPath();
+        if (side === 0) { ctx.moveTo(k, 4); ctx.lineTo(k + dash, 4); }
+        if (side === 1) { ctx.moveTo(W - 4, k); ctx.lineTo(W - 4, k + dash); }
+        if (side === 2) { ctx.moveTo(k, H - 4); ctx.lineTo(k + dash, H - 4); }
+        if (side === 3) { ctx.moveTo(4, k); ctx.lineTo(4, k + dash); }
+        ctx.stroke();
+      }
+    }
+    // Corner flags
+    drawFlag(ctx, 30, 30, "#ff4b5c");
+    drawFlag(ctx, W - 30, 30, "#4aa8ff");
+    drawFlag(ctx, 30, H - 30, "#ffd23f");
+    drawFlag(ctx, W - 30, H - 30, "#3ddc84");
+    // Center bush decorations
+    drawBush(ctx, W / 2, H / 2, 1.4);
 
     // Coins
     for (const c of s.coins) {

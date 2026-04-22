@@ -3,6 +3,7 @@ import { useCanvasGame, Scoreboard, TankButton, makeTouchState, tickAmmo, canFir
 import { useGameLoop } from "@/lib/useGameLoop";
 import { PLAYER_COLORS, KEYMAPS } from "@/lib/constants";
 import { drawTankSkin, drawTrailParticle } from "@/lib/draw";
+import { makeScenery, renderScenery, drawFog, drawCloud } from "@/lib/scenery";
 import { loadStore } from "@/lib/store";
 
 /**
@@ -42,6 +43,8 @@ export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, 
       })),
       bullets: [],
       walls: makeWalls(W, H),
+      scenery: makeScenery(W, H, 42, "desert"),
+      clouds: Array.from({ length: 4 }, (_, i) => ({ x: i * W / 4, y: 40 + i * 15, s: 0.8 + Math.random() * 0.6, vx: 8 + Math.random() * 10 })),
       t: 0,
     };
   }, [size.w, size.h, playerCount, humanCount, teamMode]);
@@ -131,19 +134,17 @@ export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, 
       t.trail = t.trail.filter(p => p.life > 0);
     }
 
-    // Bullets
+    // Bullets — fly straight, DISAPPEAR on wall/arena collision (no reflection)
     for (const b of s.bullets) {
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
-      if (b.x < 4 || b.x > W - 4) { b.vx *= -1; b.x = Math.max(4, Math.min(W - 4, b.x)); }
-      if (b.y < 4 || b.y > H - 4) { b.vy *= -1; b.y = Math.max(4, Math.min(H - 4, b.y)); }
+      // out of bounds
+      if (b.x < 4 || b.x > W - 4 || b.y < 4 || b.y > H - 4) { b.life = -1; continue; }
+      // hit wall => disappear + spawn small spark
+      let hitWall = false;
       for (const w of s.walls) {
-        if (b.x > w.x && b.x < w.x + w.w && b.y > w.y && b.y < w.y + w.h) {
-          const dxl = b.x - w.x, dxr = (w.x + w.w) - b.x, dyt = b.y - w.y, dyb = (w.y + w.h) - b.y;
-          const m = Math.min(dxl, dxr, dyt, dyb);
-          if (m === dxl || m === dxr) b.vx *= -1; else b.vy *= -1;
-          b.x += b.vx * dt * 2; b.y += b.vy * dt * 2;
-        }
+        if (b.x > w.x && b.x < w.x + w.w && b.y > w.y && b.y < w.y + w.h) { hitWall = true; break; }
       }
+      if (hitWall) { b.life = -1; continue; }
       for (let i = 0; i < s.tanks.length; i++) {
         const t = s.tanks[i];
         if (!t.alive) continue;
@@ -171,28 +172,36 @@ export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, 
     const cv = canvasRef.current; if (!cv) return;
     cv.width = W; cv.height = H;
     const ctx = cv.getContext("2d");
-    // Desert gradient background (like video 2)
+    // Desert gradient background
     const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, "#e0c77c"); bg.addColorStop(1, "#c2a45a");
+    bg.addColorStop(0, "#f4d47c"); bg.addColorStop(0.6, "#e0a85c"); bg.addColorStop(1, "#c28642");
     ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
     // sand texture dots
-    ctx.fillStyle = "rgba(0,0,0,.05)";
-    for (let i = 0; i < 200; i++) {
+    ctx.fillStyle = "rgba(0,0,0,.06)";
+    for (let i = 0; i < 260; i++) {
       const rx = (i * 73) % W, ry = (i * 131) % H;
       ctx.fillRect(rx, ry, 2, 2);
     }
+    // moving clouds
+    for (const c of s.clouds) {
+      c.x += c.vx * dt; if (c.x > W + 60) c.x = -60;
+      drawCloud(ctx, c.x, c.y, c.s);
+    }
+    // Scenery (cacti, rocks, barrels)
+    renderScenery(ctx, s.scenery, s.t);
     // Walls (concrete blocks)
     for (const w of s.walls) {
       ctx.fillStyle = "#616161";
       ctx.fillRect(w.x, w.y, w.w, w.h);
-      ctx.fillStyle = "#757575";
+      ctx.fillStyle = "#8d8d8d";
       ctx.fillRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
-      // yellow stripes
       ctx.fillStyle = "#fbc02d";
       for (let k = 0; k < w.w; k += 12) ctx.fillRect(w.x + k, w.y, 6, 4);
       for (let k = 0; k < w.w; k += 12) ctx.fillRect(w.x + k, w.y + w.h - 4, 6, 4);
       ctx.strokeStyle = "#1f1f2e"; ctx.lineWidth = 2; ctx.strokeRect(w.x, w.y, w.w, w.h);
     }
+    // Drifting light fog
+    drawFog(ctx, W, H, s.t);
 
     // Trails
     for (const t of s.tanks) {

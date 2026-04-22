@@ -9,6 +9,7 @@ import { PLAYER_COLORS } from "@/lib/constants";
  */
 import { driveAIBot } from "./_shared";
 import { drawCarSkin, drawTrailParticle } from "@/lib/draw";
+import { makeScenery, renderScenery, drawRoadTile, drawCloud } from "@/lib/scenery";
 import { loadStore } from "@/lib/store";
 export default function CarRace({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const store = loadStore();
@@ -34,6 +35,8 @@ export default function CarRace({ playerCount = 4, humanCount = 1, teamMode, onF
         halfCross: false,
       })),
       totalLaps: 3,
+      scenery: makeScenery(W, H, 7, "forest"),
+      clouds: Array.from({ length: 5 }, (_, i) => ({ x: i * W / 5, y: 20 + (i % 2) * 30, s: 0.7 + Math.random() * 0.4, vx: 10 })),
     };
   }, [size.w, size.h, playerCount]);
 
@@ -117,17 +120,47 @@ export default function CarRace({ playerCount = 4, humanCount = 1, teamMode, onF
     const cv = canvasRef.current; if (!cv) return;
     cv.width = W; cv.height = H;
     const ctx = cv.getContext("2d");
-    ctx.fillStyle = "#7cb342"; ctx.fillRect(0, 0, W, H);
+    // Grass background
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#aed581"); bg.addColorStop(1, "#7cb342");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // Scenery outside track
+    const trackClip = (x, y) => {
+      const dx = x - s.cx, dy = y - s.cy;
+      return (dx / s.outerR.x) ** 2 + (dy / s.outerR.y) ** 2 > 1.15;
+    };
+    for (const it of s.scenery) {
+      if (trackClip(it.x, it.y)) {
+        const { drawTree, drawBush, drawRock } = require("@/lib/scenery");
+        if (it.type === "tree") drawTree(ctx, it.x, it.y, it.s);
+        else if (it.type === "bush") drawBush(ctx, it.x, it.y, it.s);
+        else if (it.type === "rock") drawRock(ctx, it.x, it.y, it.s);
+      }
+    }
+    // Clouds
+    for (const c of s.clouds) {
+      c.x += c.vx * dt; if (c.x > W + 60) c.x = -60;
+      drawCloud(ctx, c.x, c.y, c.s);
+    }
     // Track (asphalt)
     ctx.fillStyle = "#424242";
     ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.outerR.x, s.outerR.y, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#7cb342";
     ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.innerR.x, s.innerR.y, 0, 0, Math.PI * 2); ctx.fill();
+    // Center field flags
+    const { drawFlag } = require("@/lib/scenery");
+    drawFlag(ctx, s.cx - 40, s.cy, "#ff4b5c");
+    drawFlag(ctx, s.cx + 40, s.cy, "#4aa8ff");
+    // Dashed center line on track
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.setLineDash([12, 12]);
+    const midRX = (s.outerR.x + s.innerR.x) / 2, midRY = (s.outerR.y + s.innerR.y) / 2;
+    ctx.beginPath(); ctx.ellipse(s.cx, s.cy, midRX, midRY, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
     // Edges
-    ctx.lineWidth = 3; ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 4; ctx.strokeStyle = "#fff";
     ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.outerR.x, s.outerR.y, 0, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.innerR.x, s.innerR.y, 0, 0, Math.PI * 2); ctx.stroke();
-    // Start line
+    // Start/finish line
     ctx.fillStyle = "#fff";
     for (let k = 0; k < 6; k++) {
       ctx.fillRect(s.cx - 3 + (k % 2) * 8, s.cy + s.innerR.y + Math.floor(k / 2) * 10, 8, 8);

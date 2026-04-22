@@ -1,6 +1,8 @@
-// Glowing stickman in Stickman-style (classic stick figure: circle head, stick limbs, rounded body)
-// Inspired by the classic stickman aesthetic but original design.
-export function drawGlowStick(ctx, x, y, color, opts = {}) {
+// Glowing stickman. Accepts either (ctx, x, y, color, opts) OR (ctx, x, y, angle, color, opts) for compatibility.
+export function drawGlowStick(ctx, x, y, a, b, c) {
+  let color, opts;
+  if (typeof a === "string") { color = a; opts = b || {}; }
+  else { color = b; opts = c || {}; } // ignore angle number
   const { t = 0, walking = false, scale = 1, holding = null, hurt = false, facing = 0 } = opts;
   ctx.save();
   ctx.translate(x, y);
