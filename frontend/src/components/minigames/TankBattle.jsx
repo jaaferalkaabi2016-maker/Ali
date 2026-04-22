@@ -27,11 +27,12 @@ export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, 
 
   useEffect(() => {
     const W = size.w, H = size.h;
+    // Keep spawns safely inside the arena regardless of viewport
     const spawns = [
-      { x: 100, y: 100 },
-      { x: W - 100, y: H - 100 },
-      { x: W - 100, y: 100 },
-      { x: 100, y: H - 100 },
+      { x: Math.min(100, W * 0.15), y: Math.min(100, H * 0.2) },
+      { x: W - Math.min(100, W * 0.15), y: H - Math.min(100, H * 0.2) },
+      { x: W - Math.min(100, W * 0.15), y: Math.min(100, H * 0.2) },
+      { x: Math.min(100, W * 0.15), y: H - Math.min(100, H * 0.2) },
     ];
     stateRef.current = {
       tanks: Array.from({ length: playerCount }, (_, i) => ({
@@ -103,19 +104,36 @@ export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, 
 
       // Tank rotation & movement logic
       if (pressed) {
-        // drive forward in current angle
         const spd = 180;
         const nx = t.x + Math.cos(t.a) * spd * dt;
         const ny = t.y + Math.sin(t.a) * spd * dt;
+        // Move only if destination is free
         if (!wallHit(nx, t.y, 18, s.walls) && nx > 20 && nx < W - 20) t.x = nx;
         if (!wallHit(t.x, ny, 18, s.walls) && ny > 20 && ny < H - 20) t.y = ny;
+        // Anti-stuck: if the tank body is currently overlapping a wall, push out along shortest axis
+        for (const w of s.walls) {
+          if (t.x + 18 > w.x && t.x - 18 < w.x + w.w && t.y + 18 > w.y && t.y - 18 < w.y + w.h) {
+            const dxl = (t.x + 18) - w.x;         // overlap from the left side
+            const dxr = (w.x + w.w) - (t.x - 18); // from the right
+            const dyt = (t.y + 18) - w.y;
+            const dyb = (w.y + w.h) - (t.y - 18);
+            const m = Math.min(dxl, dxr, dyt, dyb);
+            if (m === dxl) t.x -= dxl + 1;
+            else if (m === dxr) t.x += dxr + 1;
+            else if (m === dyt) t.y -= dyt + 1;
+            else t.y += dyb + 1;
+          }
+        }
+        // keep in arena
+        t.x = Math.max(20, Math.min(W - 20, t.x));
+        t.y = Math.max(20, Math.min(H - 20, t.y));
         // trail
         if (store.equippedTrail !== "none") {
           t.trail.push({ x: t.x, y: t.y, life: 1 });
           if (t.trail.length > 30) t.trail.shift();
         }
       } else {
-        // auto-rotate continuously (counter + small seed offset for variety)
+        // auto-rotate continuously
         t.a += (1.8 + (i * 0.1)) * dt;
       }
       if (t.cd > 0) t.cd -= dt;
@@ -214,7 +232,7 @@ export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, 
     for (let i = 0; i < s.tanks.length; i++) {
       const t = s.tanks[i];
       if (!t.alive) continue;
-      drawTankSkin(ctx, t.x, t.y, t.a, PLAYER_COLORS[i].hex, i === 0 ? store.equippedTank : "basic");
+      drawTankSkin(ctx, t.x, t.y, t.a, PLAYER_COLORS[i].hex, i === 0 ? store.equippedTank : ["basic", "heavy", "sniper", "nuke"][i % 4]);
       // Ammo bar on top of tank
       const am = ammoRefs.current[i].current;
       for (let k = 0; k < 5; k++) {
@@ -265,12 +283,14 @@ function TankBtnHuman({ state, color, seat }) {
 }
 
 function makeWalls(W, H) {
+  // Scale walls to viewport to avoid out-of-bounds on small screens
+  const w = Math.max(W, 300), h = Math.max(H, 300);
   return [
-    { x: W / 2 - 20, y: 80, w: 40, h: 140 },
-    { x: W / 2 - 20, y: H - 220, w: 40, h: 140 },
-    { x: 160, y: H / 2 - 20, w: 140, h: 40 },
-    { x: W - 300, y: H / 2 - 20, w: 140, h: 40 },
-    { x: W / 2 - 80, y: H / 2 - 80, w: 160, h: 160 },
+    { x: w / 2 - 20, y: Math.min(80, h * 0.13), w: 40, h: Math.min(140, h * 0.22) },
+    { x: w / 2 - 20, y: h - Math.min(220, h * 0.35), w: 40, h: Math.min(140, h * 0.22) },
+    { x: Math.min(160, w * 0.17), y: h / 2 - 20, w: Math.min(140, w * 0.14), h: 40 },
+    { x: w - Math.min(300, w * 0.31), y: h / 2 - 20, w: Math.min(140, w * 0.14), h: 40 },
+    { x: w / 2 - Math.min(80, w * 0.08), y: h / 2 - Math.min(80, h * 0.13), w: Math.min(160, w * 0.16), h: Math.min(160, h * 0.26) },
   ];
 }
 function wallHit(x, y, r, walls) {

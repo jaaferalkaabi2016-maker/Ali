@@ -2,211 +2,291 @@ import { useEffect, useRef, useState } from "react";
 import { useCanvasGame, readPlayerInput, TouchControls, makeTouchState, Scoreboard } from "./_shared";
 import { useGameLoop } from "@/lib/useGameLoop";
 import { PLAYER_COLORS } from "@/lib/constants";
-
-/**
- * Top-down car race. 3 laps around an oval track.
- * Points awarded by finish order: 3,2,1,0
- */
-import { driveAIBot } from "./_shared";
 import { drawCarSkin, drawTrailParticle } from "@/lib/draw";
-import { makeScenery, renderScenery, drawRoadTile, drawCloud } from "@/lib/scenery";
+import { drawTree, drawBush, drawRock, drawCloud, drawFlag } from "@/lib/scenery";
 import { loadStore } from "@/lib/store";
-export default function CarRace({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
-  const store = loadStore();
+
+// Build a winding/curvy racetrack from parametric curve
+function makeTrack(W, H) {
+  const pts = [];
+  const N = 120;
+  const cx = W / 2, cy = H / 2;
+  const baseRx = Math.max(80, W * 0.38);
+  const baseRy = Math.max(60, H * 0.34);
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2;
+    // multi-harmonic perturbation for winding feel
+    const wobble = Math.sin(t * 3) * Math.min(baseRx, baseRy) * 0.22
+                 + Math.cos(t * 5) * Math.min(baseRx, baseRy) * 0.08;
+    const rx = baseRx + wobble;
+    const ry = baseRy + wobble * 0.8;
+    pts.push({ x: cx + Math.cos(t) * rx, y: cy + Math.sin(t) * ry });
+  }
+  return pts;
+}
+
+// Distance from point P to segment AB (clamped)
+function distToSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy || 1;
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const cx = ax + t * dx, cy = ay + t * dy;
+  return { d: Math.hypot(px - cx, py - cy), t, cx, cy };
+}
+
+// Find closest segment index & param on track
+function closestOnTrack(x, y, pts) {
+  let best = { d: Infinity, i: 0, t: 0, cx: 0, cy: 0 };
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const r = distToSeg(x, y, a.x, a.y, b.x, b.y);
+    if (r.d < best.d) best = { d: r.d, i, t: r.t, cx: r.cx, cy: r.cy };
+  }
+  return best;
+}
+
+const ROAD_WIDTH = 86;
+
+export default function CarRace({ playerCount = 4, humanCount = 1, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
   const [running, setRunning] = useState(true);
   const [finishOrder, setFinishOrder] = useState([]);
   const finishedRef = useRef(new Set());
+  const store = useRef(loadStore()).current;
 
   useEffect(() => {
     const W = size.w, H = size.h;
-    // Define track as oval: outer and inner ellipse, start line at bottom
-    const cx = W / 2, cy = H / 2;
-    const outerR = { x: W / 2 - 40, y: H / 2 - 40 };
-    const innerR = { x: W / 2 - 200, y: H / 2 - 180 };
+    const track = makeTrack(W, H);
+    // starting segment near bottom-center of track
+    const startIdx = Math.floor(track.length * 0.75);
+    const startPt = track[startIdx];
+    const nextPt = track[(startIdx + 1) % track.length];
+    const startA = Math.atan2(nextPt.y - startPt.y, nextPt.x - startPt.x);
     stateRef.current = {
-      cx, cy, outerR, innerR,
-      cars: Array.from({ length: playerCount }, (_, i) => ({
-        x: cx - 40 + i * 28, y: cy + outerR.y - 30, // near start line
-        a: -Math.PI / 2, // facing up (counter-clockwise start)
-        speed: 0, lap: 0, lastAngle: Math.atan2(outerR.y - 30, -40 + i * 28),
-        halfCross: false,
-      })),
+      track,
+      startIdx,
       totalLaps: 3,
-      scenery: makeScenery(W, H, 7, "forest"),
-      clouds: Array.from({ length: 5 }, (_, i) => ({ x: i * W / 5, y: 20 + (i % 2) * 30, s: 0.7 + Math.random() * 0.4, vx: 10 })),
+      cars: Array.from({ length: playerCount }, (_, i) => ({
+        x: startPt.x + Math.cos(startA - Math.PI / 2) * ((i - playerCount / 2) * 18),
+        y: startPt.y + Math.sin(startA - Math.PI / 2) * ((i - playerCount / 2) * 18),
+        a: startA,
+        speed: 0, lap: 0,
+        segProgress: startIdx,
+        maxProgress: startIdx,
+        trail: [],
+      })),
+      scenery: [], // will fill below
+      clouds: Array.from({ length: 5 }, (_, i) => ({ x: (i * W) / 5, y: 20 + (i % 2) * 30, s: 0.7, vx: 10 })),
+      t: 0,
     };
+    // place scenery outside track
+    for (let attempts = 0; attempts < 80; attempts++) {
+      const x = 20 + Math.random() * (W - 40);
+      const y = 20 + Math.random() * (H - 40);
+      const c = closestOnTrack(x, y, track);
+      if (c.d > ROAD_WIDTH / 2 + 30) {
+        const r = Math.random();
+        if (r < 0.6) stateRef.current.scenery.push({ type: "tree", x, y, s: 0.8 + Math.random() * 0.5 });
+        else if (r < 0.85) stateRef.current.scenery.push({ type: "bush", x, y, s: 0.8 });
+        else stateRef.current.scenery.push({ type: "rock", x, y, s: 0.7 });
+        if (stateRef.current.scenery.length >= 28) break;
+      }
+    }
   }, [size.w, size.h, playerCount]);
 
-  const endWhenAllDone = (order) => {
-    // Assign points
-    const pts = [3, 2, 1, 0];
+  const finish = (orderList) => {
+    const awards = [3, 2, 1, 0];
     const points = Array(playerCount).fill(0);
-    order.forEach((pi, idx) => { points[pi] = pts[idx] || 0; });
+    orderList.forEach((pi, idx) => { points[pi] = awards[idx] || 0; });
     setRunning(false);
     setTimeout(() => onFinish({ points }), 600);
   };
 
   useGameLoop((dt) => {
-    const s = stateRef.current;
-    if (!s) return;
+    const s = stateRef.current; if (!s) return;
     const W = size.w, H = size.h;
+    s.t += dt;
 
     for (let i = 0; i < s.cars.length; i++) {
       if (finishedRef.current.has(i)) continue;
       const c = s.cars[i];
+      // AI
       if (i >= humanCount) {
-        // AI: drive toward next point on track centerline
-        const nextA = c.lastAngle - 0.4;
-        const cx = size.w / 2, cy = size.h / 2;
-        const rX = (s.outerR.x + s.innerR.x) / 2, rY = (s.outerR.y + s.innerR.y) / 2;
-        const target = { x: cx + Math.cos(nextA) * rX, y: cy + Math.sin(nextA) * rY };
-        const ddx = target.x - c.x, ddy = target.y - c.y;
-        const ta = Math.atan2(ddy, ddx);
+        const cur = closestOnTrack(c.x, c.y, s.track);
+        // target is next segment point
+        const aheadIdx = (cur.i + 3) % s.track.length;
+        const tg = s.track[aheadIdx];
+        const ta = Math.atan2(tg.y - c.y, tg.x - c.x);
         const da = Math.atan2(Math.sin(ta - c.a), Math.cos(ta - c.a));
         touchStateRef.current[i].vec.dx = Math.max(-1, Math.min(1, da * 2));
-        touchStateRef.current[i].vec.dy = -1; // accelerate
+        touchStateRef.current[i].vec.dy = -1;
       }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
-      // Up = accelerate; action also accelerates
       const accel = (-inp.y > 0 || inp.action) ? 260 : (inp.y > 0 ? -180 : 0);
       c.speed += accel * dt;
       c.speed *= 0.98;
       c.speed = Math.max(-80, Math.min(260, c.speed));
-      c.a += inp.x * 2.4 * dt * (c.speed > 0 ? 1 : -1);
-
+      c.a += inp.x * 2.6 * dt * (c.speed >= 0 ? 1 : -1);
       let nx = c.x + Math.cos(c.a) * c.speed * dt;
       let ny = c.y + Math.sin(c.a) * c.speed * dt;
-
-      // Keep within track: distance from center must be between inner and outer
-      const dx = nx - s.cx, dy = ny - s.cy;
-      // Normalize to ellipse space
-      const outerCheck = (dx / s.outerR.x) ** 2 + (dy / s.outerR.y) ** 2;
-      const innerCheck = (dx / s.innerR.x) ** 2 + (dy / s.innerR.y) ** 2;
-      if (outerCheck > 1.0 || innerCheck < 1.0) {
-        // off-track: slow down
-        c.speed *= 0.5;
-        nx = c.x + Math.cos(c.a) * c.speed * dt;
-        ny = c.y + Math.sin(c.a) * c.speed * dt;
+      // off-track penalty
+      const cur = closestOnTrack(nx, ny, s.track);
+      if (cur.d > ROAD_WIDTH / 2) {
+        c.speed *= 0.6;
+        // pull back toward nearest track point
+        const pullX = cur.cx, pullY = cur.cy;
+        const dx = pullX - c.x, dy = pullY - c.y;
+        const l = Math.hypot(dx, dy) || 1;
+        nx = c.x + (dx / l) * Math.abs(c.speed) * dt * 0.5 + Math.cos(c.a) * c.speed * dt * 0.5;
+        ny = c.y + (dy / l) * Math.abs(c.speed) * dt * 0.5 + Math.sin(c.a) * c.speed * dt * 0.5;
       }
       c.x = nx; c.y = ny;
 
-      // Lap counting via angle
-      const angle = Math.atan2(c.y - s.cy, c.x - s.cx);
-      // counter-clockwise direction = decreasing angle typically; track crossings of "top" (angle near -PI/2) and "bottom" (PI/2)
-      if (c.lastAngle < 0 && angle >= 0 && Math.abs(c.lastAngle - angle) < Math.PI) {
-        c.halfCross = true;
+      // trail
+      if (i === 0 && store.equippedTrail !== "none") {
+        c.trail.push({ x: c.x, y: c.y, life: 1 });
+        if (c.trail.length > 25) c.trail.shift();
+        for (const p of c.trail) p.life -= dt * 1.6;
+        c.trail = c.trail.filter(p => p.life > 0);
       }
-      if (c.lastAngle > 0 && angle <= 0 && c.halfCross && Math.abs(c.lastAngle - angle) < Math.PI) {
+
+      // lap progress: track segment index (monotonic)
+      const cur2 = closestOnTrack(c.x, c.y, s.track);
+      // detect crossing start line (segment index near s.startIdx)
+      const prevSeg = Math.floor(c.segProgress);
+      const curSeg = cur2.i;
+      // monotonic progress by continuous fractional segment index
+      const tlen = s.track.length;
+      const prevF = c.segProgress;
+      let curF = cur2.i + cur2.t;
+      // unwrap wrap-around: pick representation closest to prev
+      if (curF - prevF > tlen / 2) curF -= tlen;
+      else if (prevF - curF > tlen / 2) curF += tlen;
+      // if moving forward meaningfully
+      if (curF > c.maxProgress) c.maxProgress = curF;
+      c.segProgress = curF;
+
+      // lap increment when maxProgress crosses startIdx + tlen * lapN
+      const lapTarget = s.startIdx + tlen * (c.lap + 1);
+      if (c.maxProgress >= lapTarget) {
         c.lap += 1;
-        c.halfCross = false;
         if (c.lap >= s.totalLaps && !finishedRef.current.has(i)) {
           finishedRef.current.add(i);
           setFinishOrder(prev => {
             const np = [...prev, i];
-            if (np.length >= playerCount || np.length >= 3) {
-              setTimeout(() => endWhenAllDone(np.length >= playerCount ? np : [...np, ...Array.from({length: playerCount}, (_, k) => k).filter(k => !np.includes(k))]), 200);
+            if (np.length >= playerCount) {
+              setTimeout(() => finish(np), 300);
             }
             return np;
           });
         }
       }
-      c.lastAngle = angle;
     }
 
-    // Draw
+    // Timeout safety: after 90s, finish with current order + rest
+    if (s.t > 90 && !finishedRef.current.has(-1)) {
+      finishedRef.current.add(-1);
+      const known = [...finishedRef.current].filter(x => x >= 0);
+      const rest = [];
+      for (let k = 0; k < playerCount; k++) if (!known.includes(k)) rest.push(k);
+      // sort rest by progress desc
+      rest.sort((a, b) => s.cars[b].maxProgress - s.cars[a].maxProgress);
+      finish([...known, ...rest]);
+    }
+
+    // DRAW
     const cv = canvasRef.current; if (!cv) return;
     cv.width = W; cv.height = H;
     const ctx = cv.getContext("2d");
-    // Grass background
+    // grass
     const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, "#aed581"); bg.addColorStop(1, "#7cb342");
+    bg.addColorStop(0, "#aed581"); bg.addColorStop(1, "#689f38");
     ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-    // Scenery outside track
-    const trackClip = (x, y) => {
-      const dx = x - s.cx, dy = y - s.cy;
-      return (dx / s.outerR.x) ** 2 + (dy / s.outerR.y) ** 2 > 1.15;
-    };
-    for (const it of s.scenery) {
-      if (trackClip(it.x, it.y)) {
-        const { drawTree, drawBush, drawRock } = require("@/lib/scenery");
-        if (it.type === "tree") drawTree(ctx, it.x, it.y, it.s);
-        else if (it.type === "bush") drawBush(ctx, it.x, it.y, it.s);
-        else if (it.type === "rock") drawRock(ctx, it.x, it.y, it.s);
-      }
+    // grass tufts texture
+    ctx.fillStyle = "#558b2f";
+    for (let k = 0; k < 300; k++) {
+      const rx = (k * 97) % W, ry = (k * 151) % H;
+      ctx.fillRect(rx, ry, 1, 3);
     }
-    // Clouds
+    // clouds
     for (const c of s.clouds) {
       c.x += c.vx * dt; if (c.x > W + 60) c.x = -60;
       drawCloud(ctx, c.x, c.y, c.s);
     }
-    // Track (asphalt)
-    ctx.fillStyle = "#424242";
-    ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.outerR.x, s.outerR.y, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#7cb342";
-    ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.innerR.x, s.innerR.y, 0, 0, Math.PI * 2); ctx.fill();
-    // Center field flags
-    const { drawFlag } = require("@/lib/scenery");
-    drawFlag(ctx, s.cx - 40, s.cy, "#ff4b5c");
-    drawFlag(ctx, s.cx + 40, s.cy, "#4aa8ff");
-    // Dashed center line on track
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.setLineDash([12, 12]);
-    const midRX = (s.outerR.x + s.innerR.x) / 2, midRY = (s.outerR.y + s.innerR.y) / 2;
-    ctx.beginPath(); ctx.ellipse(s.cx, s.cy, midRX, midRY, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.setLineDash([]);
-    // Edges
-    ctx.lineWidth = 4; ctx.strokeStyle = "#fff";
-    ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.outerR.x, s.outerR.y, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(s.cx, s.cy, s.innerR.x, s.innerR.y, 0, 0, Math.PI * 2); ctx.stroke();
-    // Start/finish line
-    ctx.fillStyle = "#fff";
-    for (let k = 0; k < 6; k++) {
-      ctx.fillRect(s.cx - 3 + (k % 2) * 8, s.cy + s.innerR.y + Math.floor(k / 2) * 10, 8, 8);
+    // scenery (back layer only)
+    for (const it of s.scenery) {
+      if (it.type === "tree") drawTree(ctx, it.x, it.y, it.s);
+      else if (it.type === "bush") drawBush(ctx, it.x, it.y, it.s);
+      else if (it.type === "rock") drawRock(ctx, it.x, it.y, it.s);
     }
-    ctx.fillStyle = "#000";
-    for (let k = 0; k < 6; k++) {
-      ctx.fillRect(s.cx - 3 + ((k + 1) % 2) * 8, s.cy + s.innerR.y + Math.floor(k / 2) * 10, 8, 8);
+
+    // Draw road as thick stroke through track points
+    ctx.strokeStyle = "#3e3e3e"; ctx.lineWidth = ROAD_WIDTH; ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(s.track[0].x, s.track[0].y);
+    for (let i = 1; i < s.track.length; i++) ctx.lineTo(s.track[i].x, s.track[i].y);
+    ctx.closePath(); ctx.stroke();
+    // white edges
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = ROAD_WIDTH + 4;
+    ctx.beginPath();
+    ctx.moveTo(s.track[0].x, s.track[0].y);
+    for (let i = 1; i < s.track.length; i++) ctx.lineTo(s.track[i].x, s.track[i].y);
+    ctx.closePath(); ctx.stroke();
+    // redraw asphalt
+    ctx.strokeStyle = "#3e3e3e"; ctx.lineWidth = ROAD_WIDTH;
+    ctx.beginPath();
+    ctx.moveTo(s.track[0].x, s.track[0].y);
+    for (let i = 1; i < s.track.length; i++) ctx.lineTo(s.track[i].x, s.track[i].y);
+    ctx.closePath(); ctx.stroke();
+    // dashed center
+    ctx.strokeStyle = "#fdd835"; ctx.lineWidth = 3; ctx.setLineDash([18, 14]);
+    ctx.beginPath();
+    ctx.moveTo(s.track[0].x, s.track[0].y);
+    for (let i = 1; i < s.track.length; i++) ctx.lineTo(s.track[i].x, s.track[i].y);
+    ctx.closePath(); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Start/finish line at track[startIdx]
+    {
+      const sp = s.track[s.startIdx], np = s.track[(s.startIdx + 1) % s.track.length];
+      const ax = Math.atan2(np.y - sp.y, np.x - sp.x) + Math.PI / 2;
+      for (let k = 0; k < 6; k++) {
+        const off = (k - 3) * 10;
+        ctx.fillStyle = k % 2 === 0 ? "#fff" : "#000";
+        ctx.save(); ctx.translate(sp.x + Math.cos(ax) * off, sp.y + Math.sin(ax) * off);
+        ctx.rotate(ax); ctx.fillRect(-5, -4, 10, 8); ctx.restore();
+      }
+    }
+
+    // Trails
+    for (const c of s.cars) {
+      for (const p of c.trail) drawTrailParticle(ctx, p.x, p.y, store.equippedTrail, p.life);
     }
 
     // Cars
     for (let i = 0; i < s.cars.length; i++) {
       const c = s.cars[i];
-      drawCarSkin(ctx, c.x, c.y, c.a, PLAYER_COLORS[i].hex, i === 0 ? store.equippedCar : "basic");
-      // trail
-      if (i === 0 && store.equippedTrail !== "none") {
-        c._trail = c._trail || [];
-        c._trail.push({ x: c.x, y: c.y, life: 1 });
-        if (c._trail.length > 25) c._trail.shift();
-        for (const p of c._trail) { drawTrailParticle(ctx, p.x, p.y, store.equippedTrail, p.life); p.life -= dt * 1.6; }
-        c._trail = c._trail.filter(p => p.life > 0);
-      }
-      // HUD labels
+      // Each car gets a distinct skin for visual variety
+      const skinFor = i === 0 ? (store.equippedCar || "basic") : ["basic", "sport", "monster", "rocket"][i % 4];
+      drawCarSkin(ctx, c.x, c.y, c.a, PLAYER_COLORS[i].hex, skinFor);
       ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
-      ctx.font = "bold 14px Fredoka, sans-serif";
-      ctx.textAlign = "center";
+      ctx.font = "bold 12px Fredoka, sans-serif"; ctx.textAlign = "center";
       ctx.strokeText(`P${i + 1} L${c.lap + 1}/${s.totalLaps}`, c.x, c.y - 22);
       ctx.fillText(`P${i + 1} L${c.lap + 1}/${s.totalLaps}`, c.x, c.y - 22);
     }
   }, running);
 
   return (
-    <div className="sp-canvas-wrap" style={{ background: "#558b2f" }} data-testid="game-race">
+    <div className="sp-canvas-wrap" style={{ background: "#689f38" }} data-testid="game-race">
       <canvas ref={canvasRef} className="sp-canvas" />
-      <Scoreboard playerCount={playerCount} scores={Array(playerCount).fill(0).map((_, i) => finishOrder.includes(i) ? `✓${finishOrder.indexOf(i)+1}` : "🏁")} />
+      <Scoreboard
+        playerCount={playerCount}
+        scores={Array(playerCount).fill(0).map((_, i) => finishOrder.includes(i) ? `✓${finishOrder.indexOf(i) + 1}` : "🏁")}
+      />
       <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
-}
-
-function drawCar(ctx, x, y, a, color) {
-  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
-  ctx.fillStyle = "#1f1f2e";
-  ctx.fillRect(-16, -10, 4, 20); ctx.fillRect(12, -10, 4, 20);
-  ctx.fillStyle = color; ctx.strokeStyle = "#1f1f2e"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.roundRect(-14, -8, 28, 16, 4); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = "#90caf9";
-  ctx.fillRect(-2, -7, 10, 14);
-  ctx.restore();
 }
