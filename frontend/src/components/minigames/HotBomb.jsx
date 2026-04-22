@@ -9,7 +9,8 @@ import { drawStickman } from "@/lib/draw";
  * Touch another player with bomb to pass it. When fuse hits 0, holder explodes (-1 life).
  * Repeat until one left.
  */
-export default function HotBomb({ playerCount, teamMode, onFinish }) {
+import { driveAIBot } from "./_shared";
+export default function HotBomb({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
@@ -46,6 +47,22 @@ export default function HotBomb({ playerCount, teamMode, onFinish }) {
     for (let i = 0; i < s.players.length; i++) {
       const p = s.players[i];
       if (!p.alive) continue;
+      if (i >= humanCount) {
+        if (i === s.bombHolder) {
+          // chase nearest non-teammate to pass bomb
+          const targets = s.players.filter((q, j) => j !== i && q.alive && (!teamMode || q.team !== p.team));
+          driveAIBot(touchStateRef.current[i], p, targets, dt);
+        } else {
+          // flee holder
+          const h = s.players[s.bombHolder];
+          if (h && h.alive) {
+            const dx = p.x - h.x, dy = p.y - h.y;
+            const l = Math.hypot(dx, dy) || 1;
+            touchStateRef.current[i].vec.dx = dx / l;
+            touchStateRef.current[i].vec.dy = dy / l;
+          }
+        }
+      }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
       const speed = i === s.bombHolder ? 210 : 180;
       p.x += inp.x * speed * dt;
@@ -164,7 +181,7 @@ export default function HotBomb({ playerCount, teamMode, onFinish }) {
           stateRef.current?.players?.[i]?.lives ?? "–"
         )}
       />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }

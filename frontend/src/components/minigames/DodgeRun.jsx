@@ -12,7 +12,7 @@ import { drawStickman } from "@/lib/draw";
  * We'll keep it simple: each player can move left/right (stick direction) inside their assigned zone,
  * obstacles fall from above. Stay alive longest = more points.
  */
-export default function DodgeRun({ playerCount, teamMode, onFinish }) {
+export default function DodgeRun({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
@@ -70,6 +70,23 @@ export default function DodgeRun({ playerCount, teamMode, onFinish }) {
       const p = s.players[i];
       if (!p.alive) continue;
       p.timeAlive += dt;
+      if (i >= humanCount) {
+        // AI: dodge nearest incoming obstacle by moving horizontally away, jump if close
+        let nearest = null, bd = Infinity;
+        for (const o of s.obstacles) {
+          if (Math.abs(o.x - p.x) < laneW / 2) {
+            const d = Math.abs(o.y - p.y);
+            if (d < bd) { bd = d; nearest = o; }
+          }
+        }
+        const ts = touchStateRef.current[i];
+        if (nearest) {
+          ts.vec.dx = o => (nearest.x > p.x ? -0.8 : 0.8);
+          ts.vec.dx = (nearest.x > p.x ? -0.8 : 0.8);
+          ts.vec.dy = bd < 100 && p.onGround ? -1 : 0;
+          if (bd < 90 && p.onGround) ts.act._edge = true;
+        } else { ts.vec.dx = 0; ts.vec.dy = 0; }
+      }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
       // horizontal within lane
       const laneMin = i * laneW + 24, laneMax = (i + 1) * laneW - 24;
@@ -166,7 +183,7 @@ export default function DodgeRun({ playerCount, teamMode, onFinish }) {
           stateRef.current?.players?.[i]?.alive ? "🏃" : "✕"
         )}
       />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }

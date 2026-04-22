@@ -8,7 +8,7 @@ import { drawStickman } from "@/lib/draw";
  * Coin Rush: arena with coins spawning. Player with most coins at timeout wins.
  * 30 seconds. Gold coin = 1, silver = 3, bomb crate = steals 2 on touch.
  */
-export default function CoinRush({ playerCount, teamMode, onFinish }) {
+export default function CoinRush({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
@@ -76,6 +76,21 @@ export default function CoinRush({ playerCount, teamMode, onFinish }) {
 
     for (let i = 0; i < s.players.length; i++) {
       const p = s.players[i];
+      if (i >= humanCount) {
+        // AI: go to nearest non-bomb coin
+        let best = null, bd = Infinity;
+        for (const c of s.coins) {
+          if (c.type === "bomb") continue;
+          const d = Math.hypot(c.x - p.x, c.y - p.y);
+          if (d < bd) { bd = d; best = c; }
+        }
+        if (best) {
+          const dx = best.x - p.x, dy = best.y - p.y;
+          const l = Math.hypot(dx, dy) || 1;
+          touchStateRef.current[i].vec.dx = dx / l * 0.9;
+          touchStateRef.current[i].vec.dy = dy / l * 0.9;
+        }
+      }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
       const sp = inp.action ? 260 : 200;
       p.x += inp.x * sp * dt;
@@ -141,7 +156,7 @@ export default function CoinRush({ playerCount, teamMode, onFinish }) {
     <div className="sp-canvas-wrap" style={{ background: "#ffb300" }} data-testid="game-coins">
       <canvas ref={canvasRef} className="sp-canvas" />
       <Scoreboard playerCount={playerCount} scores={scoresUI} label={`⏱ ${timeLeft}s`} />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }

@@ -7,7 +7,11 @@ import { PLAYER_COLORS } from "@/lib/constants";
  * Top-down car race. 3 laps around an oval track.
  * Points awarded by finish order: 3,2,1,0
  */
-export default function CarRace({ playerCount, teamMode, onFinish }) {
+import { driveAIBot } from "./_shared";
+import { drawCarSkin, drawTrailParticle } from "@/lib/draw";
+import { loadStore } from "@/lib/store";
+export default function CarRace({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
+  const store = loadStore();
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
@@ -50,6 +54,18 @@ export default function CarRace({ playerCount, teamMode, onFinish }) {
     for (let i = 0; i < s.cars.length; i++) {
       if (finishedRef.current.has(i)) continue;
       const c = s.cars[i];
+      if (i >= humanCount) {
+        // AI: drive toward next point on track centerline
+        const nextA = c.lastAngle - 0.4;
+        const cx = size.w / 2, cy = size.h / 2;
+        const rX = (s.outerR.x + s.innerR.x) / 2, rY = (s.outerR.y + s.innerR.y) / 2;
+        const target = { x: cx + Math.cos(nextA) * rX, y: cy + Math.sin(nextA) * rY };
+        const ddx = target.x - c.x, ddy = target.y - c.y;
+        const ta = Math.atan2(ddy, ddx);
+        const da = Math.atan2(Math.sin(ta - c.a), Math.cos(ta - c.a));
+        touchStateRef.current[i].vec.dx = Math.max(-1, Math.min(1, da * 2));
+        touchStateRef.current[i].vec.dy = -1; // accelerate
+      }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
       // Up = accelerate; action also accelerates
       const accel = (-inp.y > 0 || inp.action) ? 260 : (inp.y > 0 ? -180 : 0);
@@ -124,7 +140,15 @@ export default function CarRace({ playerCount, teamMode, onFinish }) {
     // Cars
     for (let i = 0; i < s.cars.length; i++) {
       const c = s.cars[i];
-      drawCar(ctx, c.x, c.y, c.a, PLAYER_COLORS[i].hex);
+      drawCarSkin(ctx, c.x, c.y, c.a, PLAYER_COLORS[i].hex, i === 0 ? store.equippedCar : "basic");
+      // trail
+      if (i === 0 && store.equippedTrail !== "none") {
+        c._trail = c._trail || [];
+        c._trail.push({ x: c.x, y: c.y, life: 1 });
+        if (c._trail.length > 25) c._trail.shift();
+        for (const p of c._trail) { drawTrailParticle(ctx, p.x, p.y, store.equippedTrail, p.life); p.life -= dt * 1.6; }
+        c._trail = c._trail.filter(p => p.life > 0);
+      }
       // HUD labels
       ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
       ctx.font = "bold 14px Fredoka, sans-serif";
@@ -138,7 +162,7 @@ export default function CarRace({ playerCount, teamMode, onFinish }) {
     <div className="sp-canvas-wrap" style={{ background: "#558b2f" }} data-testid="game-race">
       <canvas ref={canvasRef} className="sp-canvas" />
       <Scoreboard playerCount={playerCount} scores={Array(playerCount).fill(0).map((_, i) => finishOrder.includes(i) ? `✓${finishOrder.indexOf(i)+1}` : "🏁")} />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }

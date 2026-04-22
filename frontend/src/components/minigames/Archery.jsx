@@ -9,7 +9,7 @@ import { drawStickman } from "@/lib/draw";
  * Aim angle controlled by up/down; charge power by holding action; release to shoot.
  * 30s to score as many as possible.
  */
-export default function Archery({ playerCount, onFinish }) {
+export default function Archery({ playerCount = 4, humanCount = 1, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
@@ -87,6 +87,23 @@ export default function Archery({ playerCount, onFinish }) {
     // Players
     for (let i = 0; i < s.players.length; i++) {
       const p = s.players[i];
+      if (i >= humanCount) {
+        // AI archer: pick nearest target in lane, aim, charge, release
+        const tgt = s.targets.find(t => t.lane === i);
+        const ts = touchStateRef.current[i];
+        if (tgt) {
+          const desiredAngle = Math.atan2(tgt.y - p.y, tgt.x - p.x);
+          const da = desiredAngle - p.angle;
+          ts.vec.dy = Math.max(-1, Math.min(1, da * 3));
+          ts.vec.dx = 0;
+          ts.act.pressed = true;
+          p._aiCharge = (p._aiCharge || 0) + dt;
+          if (p._aiCharge > 0.8 + Math.random() * 0.5) {
+            ts.act.pressed = false;
+            p._aiCharge = 0;
+          }
+        } else { ts.act.pressed = false; }
+      }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
       // Aim vertically with y input
       p.angle += inp.y * 2.5 * dt;
@@ -186,7 +203,7 @@ export default function Archery({ playerCount, onFinish }) {
     <div className="sp-canvas-wrap" style={{ background: "#9575cd" }} data-testid="game-archery">
       <canvas ref={canvasRef} className="sp-canvas" />
       <Scoreboard playerCount={playerCount} scores={scoresUI} label={`⏱ ${timeLeft}s`} />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }

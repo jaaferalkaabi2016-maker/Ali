@@ -13,7 +13,7 @@ import { TouchControls, makeTouchState, Scoreboard } from "./_shared";
  * - In FFA, each player on their own side? For simplicity, 2 players = head-to-head; 3 or 4 = 1v1v1 pulling a central flag? 
  *   -> We'll implement multi-directional: the flag moves toward the player with highest sustained rate.
  */
-export default function TugOfWar({ playerCount, teamMode, onFinish }) {
+export default function TugOfWar({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const { keys, consume } = useKeyboard();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const [running, setRunning] = useState(true);
@@ -77,12 +77,17 @@ export default function TugOfWar({ playerCount, teamMode, onFinish }) {
 
     for (let i = 0; i < playerCount; i++) {
       const km = KEYMAPS[i];
-      const edge = consume(km.action) || touchStateRef.current[i].act.edge();
-      if (edge) {
-        s.pull[i] += 1;
-        s.total[i] += 1;
+      let edge = false;
+      if (i < humanCount) {
+        edge = consume(km.action) || touchStateRef.current[i].act.edge();
+      } else {
+        // AI: taps randomly 4-7 times per second
+        s._aiTick = s._aiTick || Array(playerCount).fill(0);
+        s._aiTick[i] -= dt;
+        if (s._aiTick[i] <= 0) { edge = true; s._aiTick[i] = 0.12 + Math.random() * 0.15; }
       }
-      s.pull[i] *= Math.pow(0.2, dt); // decay quickly
+      if (edge) { s.pull[i] += 1; s.total[i] += 1; }
+      s.pull[i] *= Math.pow(0.2, dt);
     }
 
     if (teamMode) {
@@ -175,7 +180,7 @@ export default function TugOfWar({ playerCount, teamMode, onFinish }) {
   return (
     <div className="sp-canvas-wrap" style={{ background: "#f4a460" }} data-testid="game-tug">
       <canvas ref={canvasRef} className="sp-canvas" />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }

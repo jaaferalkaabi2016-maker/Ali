@@ -1,227 +1,269 @@
-import { useState } from "react";
-import { PLAYER_COLORS, KEYLABELS, MINIGAMES } from "@/lib/constants";
-import { Gamepad2, Users, Swords, Trophy, ChevronRight } from "lucide-react";
+import { useState, useEffect } from "react";
+import { PLAYER_COLORS, MINIGAMES, CUPS } from "@/lib/constants";
+import { loadStore } from "@/lib/store";
+import { ChevronLeft, ShoppingBag, Coins as CoinsIcon } from "lucide-react";
 
-export default function Lobby({ onStart }) {
-  const [step, setStep] = useState(0); // 0 = title, 1 = setup
-  const [playerCount, setPlayerCount] = useState(2);
-  const [teamMode, setTeamMode] = useState(false);
-  const [rounds, setRounds] = useState(5);
-  const [selectedGames, setSelectedGames] = useState(MINIGAMES.map(g => g.id));
+export default function Lobby({ screen, setScreen, onStart, cups, games }) {
+  const [selectedCup, setSelectedCup] = useState(null);
+  const [humanCount, setHumanCount] = useState(1);
+  const [pickedGames, setPickedGames] = useState(games.map(g => g.id));
 
-  const toggleGame = (id) => {
-    setSelectedGames(prev =>
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
-    );
-  };
+  if (screen === "home") return <Home setScreen={setScreen} />;
+  if (screen === "cup") return <CupSelect cups={cups} onPick={(c) => { setSelectedCup(c); setScreen("players"); }} onBack={() => setScreen("home")} />;
+  if (screen === "players") return <PlayerCount cup={selectedCup} onPick={(n) => { setHumanCount(n); setScreen("grid"); }} onBack={() => setScreen("cup")} />;
+  if (screen === "grid") return (
+    <MiniGameGrid
+      cup={selectedCup}
+      games={games}
+      picked={pickedGames}
+      setPicked={setPickedGames}
+      onStart={() => {
+        const chosen = selectedCup.onlyGame ? [selectedCup.onlyGame] : pickedGames;
+        onStart({
+          humanCount,
+          playerCount: 4, // always 4 (AI fills)
+          teamMode: !!selectedCup.teamMode,
+          rounds: selectedCup.rounds,
+          selectedGames: selectedCup.onlyGame ? Array(selectedCup.rounds).fill(selectedCup.onlyGame) : chosen,
+          cup: selectedCup,
+        });
+      }}
+      onBack={() => setScreen("players")}
+    />
+  );
+  return null;
+}
 
-  const canStart = selectedGames.length > 0 && (!teamMode || playerCount === 4);
-
-  const handleStart = () => {
-    onStart({
-      playerCount,
-      teamMode: teamMode && playerCount === 4,
-      rounds: Math.min(rounds, selectedGames.length * 3),
-      selectedGames: selectedGames.length ? selectedGames : MINIGAMES.map(g => g.id),
-    });
-  };
-
-  if (step === 0) return <TitleScreen onPlay={() => setStep(1)} />;
-
+function Clouds() {
   return (
-    <div className="sp-screen-center" data-testid="lobby-setup">
-      <BackgroundClouds />
+    <>
+      <div className="sp-cloud" style={{ width: 150, height: 60, top: "6%", left: "4%" }} />
+      <div className="sp-cloud" style={{ width: 200, height: 80, top: "14%", right: "6%" }} />
+      <div className="sp-cloud" style={{ width: 130, height: 55, bottom: "16%", left: "10%" }} />
+      <div className="sp-cloud" style={{ width: 170, height: 70, bottom: "10%", right: "12%" }} />
+    </>
+  );
+}
 
-      <h1 className="sp-title" style={{ fontSize: 48, color: "#fff", marginBottom: 20 }}>
-        إعداد المباراة
-      </h1>
-
-      <div className="sp-card" style={{ maxWidth: 720, width: "100%", marginBottom: 20 }}>
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-            <Users size={22} />
-            <strong style={{ fontSize: 20 }}>عدد اللاعبين</strong>
-          </div>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            {[2, 3, 4].map((n) => (
-              <button
-                key={n}
-                data-testid={`player-count-${n}`}
-                onClick={() => { setPlayerCount(n); if (n !== 4) setTeamMode(false); }}
-                className="sp-btn"
-                style={{
-                  background: playerCount === n ? "var(--sp-p3)" : "#fff",
-                  minWidth: 90,
-                }}
-              >
-                {n} لاعبين
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {playerCount === 4 && (
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-              <Swords size={22} />
-              <strong style={{ fontSize: 20 }}>وضع الفرق (2 ضد 2)</strong>
-            </div>
-            <div style={{ display: "flex", gap: 10 }}>
-              <button
-                data-testid="mode-ffa"
-                onClick={() => setTeamMode(false)}
-                className="sp-btn"
-                style={{ background: !teamMode ? "var(--sp-p3)" : "#fff" }}
-              >
-                الكل ضد الكل
-              </button>
-              <button
-                data-testid="mode-team"
-                onClick={() => setTeamMode(true)}
-                className="sp-btn"
-                style={{ background: teamMode ? "var(--sp-p3)" : "#fff" }}
-              >
-                فرق 2 ضد 2
-              </button>
-            </div>
-            {teamMode && (
-              <div className="sp-small" style={{ marginTop: 8 }}>
-                الفريق الأحمر: اللاعب 1 + 2 &nbsp;|&nbsp; الفريق الأزرق: اللاعب 3 + 4
-              </div>
-            )}
-          </div>
-        )}
-
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-            <Trophy size={22} />
-            <strong style={{ fontSize: 20 }}>عدد الجولات: {rounds}</strong>
-          </div>
-          <input
-            type="range" min={3} max={15} value={rounds}
-            onChange={(e) => setRounds(Number(e.target.value))}
-            style={{ width: "100%" }}
-            data-testid="rounds-slider"
-          />
-        </div>
-
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-            <Gamepad2 size={22} />
-            <strong style={{ fontSize: 20 }}>الألعاب المصغرة ({selectedGames.length}/{MINIGAMES.length})</strong>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))", gap: 10 }}>
-            {MINIGAMES.map((g) => {
-              const on = selectedGames.includes(g.id);
-              return (
-                <button
-                  key={g.id}
-                  data-testid={`game-toggle-${g.id}`}
-                  onClick={() => toggleGame(g.id)}
-                  className="sp-btn"
-                  style={{
-                    background: on ? g.color : "#eee",
-                    color: on ? "#fff" : "#555",
-                    fontSize: 14,
-                    padding: "10px 14px",
-                    boxShadow: on ? "0 4px 0 #1f1f2e" : "0 2px 0 #999",
-                    opacity: on ? 1 : .6,
-                  }}
-                >
-                  {g.name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      <div className="sp-card" style={{ maxWidth: 720, width: "100%", marginBottom: 20, padding: 16 }}>
-        <strong style={{ fontSize: 16, display: "block", marginBottom: 8 }}>اختر شخصيتك (كيبورد)</strong>
-        <div style={{ display: "grid", gridTemplateColumns: `repeat(${playerCount},1fr)`, gap: 10 }}>
-          {PLAYER_COLORS.slice(0, playerCount).map((p, i) => (
-            <div key={p.id} style={{
-              background: p.hex, borderRadius: 16, padding: 10, border: "3px solid #1f1f2e",
-              color: i === 2 ? "#1f1f2e" : "#fff", textAlign: "center", fontWeight: 700,
-            }}>
-              <div style={{ fontSize: 14 }}>اللاعب {i + 1}</div>
-              <div className="sp-small" style={{ color: "inherit", opacity: .9 }}>{KEYLABELS[i]}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ display: "flex", gap: 12 }}>
-        <button className="sp-btn" data-testid="back-btn" onClick={() => setStep(0)}>رجوع</button>
-        <button
-          className="sp-btn success"
-          data-testid="start-btn"
-          disabled={!canStart}
-          onClick={handleStart}
-          style={{ opacity: canStart ? 1 : .5 }}
-        >
-          ابدأ اللعب <ChevronRight style={{ verticalAlign: "middle" }} />
-        </button>
-      </div>
+function CoinsBadge() {
+  const [c, setC] = useState(loadStore().coins);
+  useEffect(() => {
+    const iv = setInterval(() => setC(loadStore().coins), 500);
+    return () => clearInterval(iv);
+  }, []);
+  return (
+    <div style={{
+      position: "absolute", top: 16, right: 16, background: "#ffd23f",
+      border: "4px solid #1f1f2e", borderRadius: 999, padding: "6px 18px 6px 12px",
+      fontWeight: 800, display: "flex", alignItems: "center", gap: 8,
+      boxShadow: "0 5px 0 #1f1f2e",
+    }} data-testid="coins-badge">
+      <CoinsIcon size={22} color="#8d6e63" /> {c}
     </div>
   );
 }
 
-function TitleScreen({ onPlay }) {
+function Home({ setScreen }) {
   return (
-    <div className="sp-screen-center" data-testid="title-screen">
-      <BackgroundClouds />
-      <div style={{ textAlign: "center", zIndex: 1 }}>
+    <div className="sp-screen-center" style={{ background: "linear-gradient(135deg, #7c4dff 0%, #b388ff 100%)" }} data-testid="home-screen">
+      <CoinsBadge />
+      <HomeBg />
+      <div style={{ textAlign: "center", zIndex: 2 }}>
         <div className="sp-bob">
-          <StickPreview />
+          <GlowStickPreview />
         </div>
-        <h1 className="sp-title" style={{ fontSize: 88, color: "#fff", marginTop: -10 }}>
-          STICK PARTY
-        </h1>
-        <p style={{ color: "#fff", fontSize: 22, fontWeight: 600, marginTop: -10, textShadow: "0 2px 0 #000" }}>
-          ألعاب حفلات لـ 2-4 لاعبين على نفس الجهاز
+        <h1 className="sp-title" style={{ fontSize: 92, color: "#fff", marginTop: -8 }}>STICK PARTY</h1>
+        <p style={{ color: "#fff", fontSize: 20, fontWeight: 700, marginTop: -4, textShadow: "0 2px 0 #000", opacity: .95 }}>
+          حفلات الإثارة — 1 إلى 4 لاعبين بشر + ذكاء صناعي
         </p>
-        <div style={{ marginTop: 40, display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
-          <button className="sp-btn primary" data-testid="play-btn" onClick={onPlay} style={{ fontSize: 26, padding: "18px 40px" }}>
-            العب الآن
+        <div style={{ marginTop: 38, display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
+          <button className="sp-btn primary" data-testid="play-btn" onClick={() => setScreen("cup")}
+            style={{ fontSize: 26, padding: "18px 40px" }}>
+            ▶ العب الآن
+          </button>
+          <button className="sp-btn info" data-testid="shop-btn" onClick={() => setScreen("shop")}>
+            <ShoppingBag size={20} style={{ verticalAlign: "middle", marginRight: 6 }} /> المتجر
           </button>
         </div>
-        <div style={{ marginTop: 40, color: "#fff", fontSize: 14, opacity: .85 }}>
-          🎮 لوحة مفاتيح &nbsp;·&nbsp; 📱 لمس &nbsp;·&nbsp; 🏆 8 ألعاب مصغرة
-        </div>
       </div>
     </div>
   );
 }
 
-function StickPreview() {
+function HomeBg() {
   return (
-    <svg width="180" height="220" viewBox="0 0 180 220">
+    <>
+      <div style={{
+        position: "absolute", inset: 0,
+        backgroundImage: "repeating-linear-gradient(45deg, rgba(255,255,255,.04) 0 20px, transparent 20px 40px)",
+        pointerEvents: "none",
+      }} />
+      <Clouds />
+    </>
+  );
+}
+
+function GlowStickPreview() {
+  return (
+    <svg width="360" height="200" viewBox="0 0 360 200">
       {PLAYER_COLORS.map((p, i) => (
-        <g key={p.id} transform={`translate(${20 + i * 40}, ${20 + (i % 2) * 10})`}>
-          <ellipse cx="20" cy="160" rx="14" ry="4" fill="rgba(0,0,0,.25)" />
-          <line x1="14" y1="140" x2="14" y2="155" stroke="#1f1f2e" strokeWidth="3" strokeLinecap="round" />
-          <line x1="26" y1="140" x2="26" y2="155" stroke="#1f1f2e" strokeWidth="3" strokeLinecap="round" />
-          <rect x="12" y="120" width="16" height="22" fill={p.hex} stroke="#1f1f2e" strokeWidth="3" rx="4" />
-          <line x1="12" y1="125" x2="4" y2="138" stroke="#1f1f2e" strokeWidth="3" strokeLinecap="round" />
-          <line x1="28" y1="125" x2="36" y2="138" stroke="#1f1f2e" strokeWidth="3" strokeLinecap="round" />
-          <circle cx="20" cy="110" r="10" fill="#fff" stroke="#1f1f2e" strokeWidth="3" />
-          <circle cx="16" cy="109" r="1.5" fill="#1f1f2e" />
-          <circle cx="24" cy="109" r="1.5" fill="#1f1f2e" />
-          <path d="M16,114 Q20,117 24,114" stroke="#1f1f2e" strokeWidth="1.5" fill="none" />
+        <g key={p.id} transform={`translate(${40 + i * 80}, 40)`}>
+          <defs>
+            <radialGradient id={`g${i}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={p.hex} stopOpacity="0.7" />
+              <stop offset="100%" stopColor={p.hex} stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <circle cx="30" cy="70" r="60" fill={`url(#g${i})`} />
+          <circle cx="30" cy="110" r="12" fill="#000" opacity=".3" />
+          <line x1="24" y1="90" x2="24" y2="108" stroke={p.hex} strokeWidth="6" strokeLinecap="round" />
+          <line x1="36" y1="90" x2="36" y2="108" stroke={p.hex} strokeWidth="6" strokeLinecap="round" />
+          <rect x="18" y="62" width="24" height="28" fill={p.hex} rx="7" />
+          <line x1="18" y1="72" x2="8" y2="86" stroke={p.hex} strokeWidth="6" strokeLinecap="round" />
+          <line x1="42" y1="72" x2="52" y2="86" stroke={p.hex} strokeWidth="6" strokeLinecap="round" />
+          <circle cx="30" cy="48" r="13" fill={p.hex} />
+          <ellipse cx="26" cy="46" rx="3" ry="2" fill="#fff" transform="rotate(-15 26 46)" />
+          <ellipse cx="34" cy="46" rx="3" ry="2" fill="#fff" transform="rotate(15 34 46)" />
         </g>
       ))}
     </svg>
   );
 }
 
-function BackgroundClouds() {
+function CupSelect({ cups, onPick, onBack }) {
   return (
-    <>
-      <div className="sp-cloud" style={{ width: 150, height: 60, top: "8%", left: "5%" }} />
-      <div className="sp-cloud" style={{ width: 200, height: 80, top: "18%", right: "8%" }} />
-      <div className="sp-cloud" style={{ width: 120, height: 50, bottom: "15%", left: "12%" }} />
-      <div className="sp-cloud" style={{ width: 160, height: 65, bottom: "8%", right: "15%" }} />
-    </>
+    <div className="sp-screen-center" style={{ background: "linear-gradient(180deg, #6a4cff 0%, #a471ff 100%)" }} data-testid="cup-select">
+      <BackBtn onClick={onBack} />
+      <CoinsBadge />
+      <h1 className="sp-title" style={{ color: "#fff", fontSize: 44, marginBottom: 30 }}>SELECT CUP</h1>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 16, maxWidth: 900, width: "100%" }}>
+        {cups.map((c) => (
+          <button
+            key={c.id}
+            data-testid={`cup-${c.id}`}
+            onClick={() => onPick(c)}
+            className="sp-card"
+            style={{
+              background: `linear-gradient(160deg, ${c.color}, ${c.color}aa)`,
+              cursor: "pointer", color: "#fff", textAlign: "center", padding: 20,
+              transition: "transform .15s",
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.transform = "translateY(-5px)"}
+            onMouseLeave={(e) => e.currentTarget.style.transform = "none"}
+          >
+            <div style={{ fontSize: 70 }}>{c.icon}</div>
+            <div style={{ fontFamily: "Bungee", fontSize: 22, marginTop: 4, textShadow: "0 2px 0 #000" }}>{c.name}</div>
+            <div style={{ fontSize: 14, opacity: .9, marginTop: 4 }}>{c.desc}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PlayerCount({ cup, onPick, onBack }) {
+  const options = cup?.requiresPlayers ? [cup.requiresPlayers] : [1, 2, 3, 4];
+  return (
+    <div className="sp-screen-center" style={{ background: "linear-gradient(180deg, #5e35ff 0%, #9575ff 100%)" }} data-testid="player-count">
+      <BackBtn onClick={onBack} />
+      <CoinsBadge />
+      <h1 className="sp-title" style={{ color: "#fff", fontSize: 44, marginBottom: 8 }}>NUMBER OF PLAYERS</h1>
+      <p style={{ color: "#fff", opacity: .9, marginBottom: 30 }}>عدد اللاعبين البشر (الباقي ذكاء صناعي)</p>
+      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", justifyContent: "center" }}>
+        {options.map((n) => (
+          <button key={n} data-testid={`pcount-${n}`} onClick={() => onPick(n)}
+            style={{
+              width: 130, height: 150, borderRadius: 18,
+              background: PLAYER_COLORS[n - 1].hex,
+              border: "5px solid #1f1f2e",
+              boxShadow: `0 10px 0 #1f1f2e, 0 0 40px ${PLAYER_COLORS[n - 1].hex}88`,
+              fontFamily: "Bungee, cursive", fontSize: 48, color: "#fff",
+              textShadow: "0 3px 0 #000", cursor: "pointer",
+              transform: "perspective(400px) rotateY(-8deg)",
+            }}>
+            {n}P
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MiniGameGrid({ cup, games, picked, setPicked, onStart, onBack }) {
+  if (cup.onlyGame) {
+    // Skip picking, straight to start
+    return (
+      <div className="sp-screen-center" style={{ background: "linear-gradient(180deg, #5e35ff, #9575ff)" }} data-testid="tank-cup-confirm">
+        <BackBtn onClick={onBack} />
+        <div className="sp-card" style={{ maxWidth: 500, textAlign: "center" }}>
+          <div style={{ fontSize: 70 }}>🛡️</div>
+          <h2 className="sp-title" style={{ color: "#ff8c42" }}>Tank Tournament</h2>
+          <p>كل الجولات ستكون Tank Battle ({cup.rounds} جولات)</p>
+          <button className="sp-btn success" data-testid="start-btn" onClick={onStart} style={{ marginTop: 14 }}>
+            ابدأ!
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const toggle = (id) => {
+    setPicked(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+  return (
+    <div className="sp-screen-center" style={{ background: "linear-gradient(180deg, #5e35ff, #9575ff)", paddingTop: 70 }} data-testid="game-grid">
+      <BackBtn onClick={onBack} />
+      <CoinsBadge />
+      <h1 className="sp-title" style={{ color: "#fff", fontSize: 38, marginBottom: 6 }}>SELECT GAMES</h1>
+      <p style={{ color: "#fff", marginBottom: 18 }}>{picked.length} / {games.length} مختارة — {cup.rounds} جولات</p>
+      <div style={{
+        display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(140px,1fr))",
+        gap: 12, maxWidth: 900, width: "100%",
+      }}>
+        {games.map((g) => {
+          const on = picked.includes(g.id);
+          return (
+            <button
+              key={g.id} data-testid={`game-${g.id}`} onClick={() => toggle(g.id)}
+              style={{
+                aspectRatio: "1 / 1", borderRadius: 16,
+                background: on ? g.color : "#2a1b4e",
+                border: "4px solid #1f1f2e",
+                boxShadow: on ? `0 6px 0 #1f1f2e, 0 0 30px ${g.color}88` : "0 4px 0 #1f1f2e",
+                color: "#fff", fontWeight: 800,
+                fontSize: 13, opacity: on ? 1 : .55, cursor: "pointer",
+                display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6,
+              }}
+            >
+              <div style={{ fontSize: 40 }}>{g.icon}</div>
+              <div>{g.name}</div>
+            </button>
+          );
+        })}
+      </div>
+      <button
+        className="sp-btn success" data-testid="start-btn" disabled={picked.length === 0}
+        onClick={onStart}
+        style={{ marginTop: 20, fontSize: 24, padding: "16px 40px", opacity: picked.length === 0 ? .4 : 1 }}
+      >
+        ابدأ البطولة ▶
+      </button>
+    </div>
+  );
+}
+
+function BackBtn({ onClick }) {
+  return (
+    <button
+      data-testid="back-btn" onClick={onClick}
+      style={{
+        position: "absolute", top: 16, left: 16,
+        width: 56, height: 56, borderRadius: "50%",
+        background: "#fff", border: "4px solid #1f1f2e",
+        boxShadow: "0 5px 0 #1f1f2e", cursor: "pointer",
+        display: "flex", alignItems: "center", justifyContent: "center",
+      }}
+    >
+      <ChevronLeft size={28} />
+    </button>
   );
 }

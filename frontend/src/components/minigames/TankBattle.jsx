@@ -1,170 +1,261 @@
 import { useEffect, useRef, useState } from "react";
-import { useCanvasGame, readPlayerInput, TouchControls, makeTouchState, Scoreboard } from "./_shared";
+import { useCanvasGame, Scoreboard, TankButton, makeTouchState, tickAmmo, canFire, consumeAmmo, driveAIBot } from "./_shared";
 import { useGameLoop } from "@/lib/useGameLoop";
-import { PLAYER_COLORS } from "@/lib/constants";
+import { PLAYER_COLORS, KEYMAPS } from "@/lib/constants";
+import { drawTankSkin, drawTrailParticle } from "@/lib/draw";
+import { loadStore } from "@/lib/store";
 
-export default function TankBattle({ playerCount, teamMode, onFinish }) {
+/**
+ * Tank Battle - special controls:
+ *  - Tank rotates automatically all the time
+ *  - Single BUTTON (no joystick):
+ *      hold: tank stops rotating, drives forward in current direction
+ *      on press edge: fires a bullet
+ *  - Ammo: 5 max, +1 / 1.5s
+ *  - AI bots fill remaining seats
+ */
+export default function TankBattle({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
-  const [scores, setScores] = useState(Array(playerCount).fill(0));
-  const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
+  const touchStateRef = useRef(makeTouchState(playerCount));
+  const ammoRefs = useRef(Array.from({ length: playerCount }, () => ({ current: { v: 5, t: 0 } })));
+  const [scoresUI, setScoresUI] = useState(Array(playerCount).fill(0));
   const [running, setRunning] = useState(true);
   const [timeLeft, setTimeLeft] = useState(45);
+  const store = useRef(loadStore()).current;
 
-  // Initialize tanks
   useEffect(() => {
     const W = size.w, H = size.h;
     const spawns = [
-      { x: 100, y: 100, a: Math.PI / 4 },
-      { x: W - 100, y: H - 100, a: Math.PI + Math.PI / 4 },
-      { x: W - 100, y: 100, a: Math.PI * 3 / 4 },
-      { x: 100, y: H - 100, a: -Math.PI / 4 },
+      { x: 100, y: 100 },
+      { x: W - 100, y: H - 100 },
+      { x: W - 100, y: 100 },
+      { x: 100, y: H - 100 },
     ];
     stateRef.current = {
       tanks: Array.from({ length: playerCount }, (_, i) => ({
-        ...spawns[i], vx: 0, vy: 0, alive: true, cooldown: 0, team: teamMode ? (i < 2 ? 0 : 1) : i,
+        ...spawns[i], a: Math.random() * Math.PI * 2, score: 0, alive: true,
+        cd: 0, team: teamMode ? (i < 2 ? 0 : 1) : i,
+        seed: Math.random() * 100,
+        isBot: i >= humanCount,
+        trail: [],
       })),
       bullets: [],
-      walls: generateWalls(W, H),
+      walls: makeWalls(W, H),
       t: 0,
     };
-  }, [size.w, size.h, playerCount, teamMode]);
+  }, [size.w, size.h, playerCount, humanCount, teamMode]);
 
-  // Countdown
   useEffect(() => {
     if (!running) return;
-    if (timeLeft <= 0) { endGame(); return; }
+    if (timeLeft <= 0) { end(); return; }
     const t = setTimeout(() => setTimeLeft(x => x - 1), 1000);
     return () => clearTimeout(t);
   }, [timeLeft, running]);
 
-  const endGame = () => {
+  const end = () => {
     setRunning(false);
-    const s = scores;
-    const points = s.map((v) => v); // raw kills as points
+    const s = stateRef.current;
+    const points = s.tanks.map(t => t.score);
     setTimeout(() => onFinish({ points }), 500);
   };
 
   useGameLoop((dt) => {
-    const s = stateRef.current;
-    if (!s) return;
-    s.t += dt;
+    const s = stateRef.current; if (!s) return;
     const W = size.w, H = size.h;
+    s.t += dt;
 
-    // Update tanks
     for (let i = 0; i < s.tanks.length; i++) {
       const t = s.tanks[i];
       if (!t.alive) continue;
-      const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
-      // rotate
-      t.a += inp.x * 3 * dt;
-      // move forward/backward along heading using inp.y
-      const speed = 160;
-      const fwd = -inp.y; // up = forward
-      t.vx = Math.cos(t.a) * fwd * speed;
-      t.vy = Math.sin(t.a) * fwd * speed;
-      const nx = t.x + t.vx * dt;
-      const ny = t.y + t.vy * dt;
-      if (!collideWalls(nx, t.y, 16, s.walls) && nx > 20 && nx < W - 20) t.x = nx;
-      if (!collideWalls(t.x, ny, 16, s.walls) && ny > 20 && ny < H - 20) t.y = ny;
-      // shoot
-      t.cooldown -= dt;
-      if (inp.actionEdge && t.cooldown <= 0) {
-        t.cooldown = 0.5;
+      tickAmmo(ammoRefs.current[i], dt);
+
+      let pressed = false;
+      let firedEdge = false;
+
+      if (t.isBot) {
+        // Bot behavior: approach target & rotate until aimed roughly, then "press"
+        const enemies = s.tanks.filter((q, j) => q.alive && j !== i && (!teamMode || q.team !== t.team));
+        let nearest = null, bd = Infinity;
+        for (const e of enemies) { const d = Math.hypot(e.x - t.x, e.y - t.y); if (d < bd) { bd = d; nearest = e; } }
+        if (nearest) {
+          // Auto-rotate (like all tanks) but bot chooses when to hold
+          const dx = nearest.x - t.x, dy = nearest.y - t.y;
+          const targetA = Math.atan2(dy, dx);
+          const diff = Math.atan2(Math.sin(targetA - t.a), Math.cos(targetA - t.a));
+          if (Math.abs(diff) < 0.25) {
+            pressed = true; // drive/shoot toward target
+            if (bd < 350 && canFire(ammoRefs.current[i]) && (t.cd || 0) <= 0) {
+              firedEdge = true;
+            }
+          }
+        }
+      } else {
+        // Human: use action key or TankButton state
+        const km = KEYMAPS[i];
+        const touchAct = touchStateRef.current[i].act;
+        pressed = keys.current[km.action] || touchAct.pressed;
+        firedEdge = consume(km.action) || touchAct.edge();
+      }
+
+      // Tank rotation & movement logic
+      if (pressed) {
+        // drive forward in current angle
+        const spd = 180;
+        const nx = t.x + Math.cos(t.a) * spd * dt;
+        const ny = t.y + Math.sin(t.a) * spd * dt;
+        if (!wallHit(nx, t.y, 18, s.walls) && nx > 20 && nx < W - 20) t.x = nx;
+        if (!wallHit(t.x, ny, 18, s.walls) && ny > 20 && ny < H - 20) t.y = ny;
+        // trail
+        if (store.equippedTrail !== "none") {
+          t.trail.push({ x: t.x, y: t.y, life: 1 });
+          if (t.trail.length > 30) t.trail.shift();
+        }
+      } else {
+        // auto-rotate continuously (counter + small seed offset for variety)
+        t.a += (1.8 + (i * 0.1)) * dt;
+      }
+      if (t.cd > 0) t.cd -= dt;
+
+      // Shoot
+      if (firedEdge && t.cd <= 0 && consumeAmmo(ammoRefs.current[i])) {
+        t.cd = 0.3;
         s.bullets.push({
-          x: t.x + Math.cos(t.a) * 22,
-          y: t.y + Math.sin(t.a) * 22,
-          vx: Math.cos(t.a) * 420, vy: Math.sin(t.a) * 420,
-          owner: i, team: t.team, life: 3,
+          x: t.x + Math.cos(t.a) * 28, y: t.y + Math.sin(t.a) * 28,
+          vx: Math.cos(t.a) * 520, vy: Math.sin(t.a) * 520,
+          owner: i, team: t.team, life: 2.5,
         });
       }
+      // decay trail
+      for (const p of t.trail) p.life -= dt * 1.6;
+      t.trail = t.trail.filter(p => p.life > 0);
     }
 
-    // Update bullets
-    for (let b of s.bullets) {
+    // Bullets
+    for (const b of s.bullets) {
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
-      // bounce off walls
       if (b.x < 4 || b.x > W - 4) { b.vx *= -1; b.x = Math.max(4, Math.min(W - 4, b.x)); }
       if (b.y < 4 || b.y > H - 4) { b.vy *= -1; b.y = Math.max(4, Math.min(H - 4, b.y)); }
       for (const w of s.walls) {
         if (b.x > w.x && b.x < w.x + w.w && b.y > w.y && b.y < w.y + w.h) {
-          // simple reflect by closest axis
-          const dxl = Math.abs(b.x - w.x), dxr = Math.abs(b.x - (w.x + w.w));
-          const dyt = Math.abs(b.y - w.y), dyb = Math.abs(b.y - (w.y + w.h));
+          const dxl = b.x - w.x, dxr = (w.x + w.w) - b.x, dyt = b.y - w.y, dyb = (w.y + w.h) - b.y;
           const m = Math.min(dxl, dxr, dyt, dyb);
           if (m === dxl || m === dxr) b.vx *= -1; else b.vy *= -1;
           b.x += b.vx * dt * 2; b.y += b.vy * dt * 2;
         }
       }
-      // hit tanks
       for (let i = 0; i < s.tanks.length; i++) {
         const t = s.tanks[i];
         if (!t.alive) continue;
         if (teamMode && t.team === b.team && b.owner !== i) continue;
-        const d = Math.hypot(b.x - t.x, b.y - t.y);
-        if (d < 18) {
-          t.alive = false;
-          b.life = -1;
+        if (Math.hypot(b.x - t.x, b.y - t.y) < 20) {
+          t.alive = false; b.life = -1;
           if (b.owner !== i) {
-            setScores(prev => {
-              const ns = [...prev];
-              ns[b.owner] += 1;
-              return ns;
-            });
+            s.tanks[b.owner].score += 1;
+            setScoresUI(s.tanks.map(x => x.score));
           }
-          // respawn after 1.5s
-          setTimeout(() => { if (stateRef.current) { t.alive = true; t.x = 50 + Math.random() * (W - 100); t.y = 50 + Math.random() * (H - 100); } }, 1500);
+          const reviveTank = t;
+          setTimeout(() => {
+            if (!stateRef.current) return;
+            reviveTank.alive = true;
+            reviveTank.x = 60 + Math.random() * (W - 120);
+            reviveTank.y = 60 + Math.random() * (H - 120);
+          }, 1500);
           break;
         }
       }
     }
     s.bullets = s.bullets.filter(b => b.life > 0);
 
-    // Draw
-    const cv = canvasRef.current;
-    if (!cv) return;
+    // Render
+    const cv = canvasRef.current; if (!cv) return;
     cv.width = W; cv.height = H;
     const ctx = cv.getContext("2d");
-    ctx.fillStyle = "#2e4d1f";
-    ctx.fillRect(0, 0, W, H);
-    // Grid
-    ctx.strokeStyle = "rgba(255,255,255,.05)";
-    for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-    for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-
-    // Walls
+    // Desert gradient background (like video 2)
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#e0c77c"); bg.addColorStop(1, "#c2a45a");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // sand texture dots
+    ctx.fillStyle = "rgba(0,0,0,.05)";
+    for (let i = 0; i < 200; i++) {
+      const rx = (i * 73) % W, ry = (i * 131) % H;
+      ctx.fillRect(rx, ry, 2, 2);
+    }
+    // Walls (concrete blocks)
     for (const w of s.walls) {
-      ctx.fillStyle = "#5d4037";
+      ctx.fillStyle = "#616161";
       ctx.fillRect(w.x, w.y, w.w, w.h);
-      ctx.strokeStyle = "#3e2723"; ctx.lineWidth = 3;
-      ctx.strokeRect(w.x, w.y, w.w, w.h);
+      ctx.fillStyle = "#757575";
+      ctx.fillRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
+      // yellow stripes
+      ctx.fillStyle = "#fbc02d";
+      for (let k = 0; k < w.w; k += 12) ctx.fillRect(w.x + k, w.y, 6, 4);
+      for (let k = 0; k < w.w; k += 12) ctx.fillRect(w.x + k, w.y + w.h - 4, 6, 4);
+      ctx.strokeStyle = "#1f1f2e"; ctx.lineWidth = 2; ctx.strokeRect(w.x, w.y, w.w, w.h);
+    }
+
+    // Trails
+    for (const t of s.tanks) {
+      for (const p of t.trail) {
+        drawTrailParticle(ctx, p.x, p.y, store.equippedTrail, p.life);
+      }
     }
 
     // Tanks
     for (let i = 0; i < s.tanks.length; i++) {
       const t = s.tanks[i];
       if (!t.alive) continue;
-      drawTank(ctx, t.x, t.y, t.a, PLAYER_COLORS[i].hex);
+      drawTankSkin(ctx, t.x, t.y, t.a, PLAYER_COLORS[i].hex, i === 0 ? store.equippedTank : "basic");
+      // Ammo bar on top of tank
+      const am = ammoRefs.current[i].current;
+      for (let k = 0; k < 5; k++) {
+        ctx.fillStyle = k < am.v ? "#ffd23f" : "#444";
+        ctx.fillRect(t.x - 12 + k * 6, t.y - 32, 4, 4);
+      }
+      if (t.isBot) {
+        ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
+        ctx.font = "bold 10px Fredoka"; ctx.textAlign = "center";
+        ctx.strokeText("BOT", t.x, t.y - 36);
+        ctx.fillText("BOT", t.x, t.y - 36);
+      }
     }
 
-    // Bullets
+    // Bullets (glowing)
     for (const b of s.bullets) {
-      ctx.fillStyle = "#fff";
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.shadowColor = "#ffeb3b"; ctx.shadowBlur = 12;
+      ctx.fillStyle = "#fff"; ctx.beginPath();
+      ctx.arc(b.x, b.y, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
     }
   }, running);
 
   return (
-    <div className="sp-canvas-wrap" style={{ background: "#1b2e0e" }} data-testid="game-tank">
+    <div className="sp-canvas-wrap" style={{ background: "#b8945c" }} data-testid="game-tank">
       <canvas ref={canvasRef} className="sp-canvas" />
-      <Scoreboard playerCount={playerCount} scores={scores} label={`⏱ ${timeLeft}s`} />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <Scoreboard playerCount={playerCount} scores={scoresUI} label={`⏱ ${timeLeft}s`} />
+      {/* Only TANK BUTTONS for humans (no joysticks in tank battle) */}
+      {Array.from({ length: humanCount }, (_, i) => {
+        const positions = [
+          { right: 30, bottom: 30 },
+          { left: 30, bottom: 30 },
+          { right: 30, top: 80 },
+          { left: 30, top: 80 },
+        ];
+        return (
+          <div key={i} style={{ position: "absolute", ...positions[i] }}>
+            <TankBtnHuman state={touchStateRef.current[i]} color={PLAYER_COLORS[i].hex} seat={i} />
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function generateWalls(W, H) {
+function TankBtnHuman({ state, color, seat }) {
+  return <TankButton state={state} color={color} seat={seat} />;
+}
+
+function makeWalls(W, H) {
   return [
     { x: W / 2 - 20, y: 80, w: 40, h: 140 },
     { x: W / 2 - 20, y: H - 220, w: 40, h: 140 },
@@ -173,29 +264,9 @@ function generateWalls(W, H) {
     { x: W / 2 - 80, y: H / 2 - 80, w: 160, h: 160 },
   ];
 }
-function collideWalls(x, y, r, walls) {
+function wallHit(x, y, r, walls) {
   for (const w of walls) {
     if (x + r > w.x && x - r < w.x + w.w && y + r > w.y && y - r < w.y + w.h) return true;
   }
   return false;
-}
-
-function drawTank(ctx, x, y, a, color) {
-  ctx.save();
-  ctx.translate(x, y); ctx.rotate(a);
-  // body
-  ctx.fillStyle = color; ctx.strokeStyle = "#1f1f2e"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.roundRect(-16, -12, 32, 24, 4); ctx.fill(); ctx.stroke();
-  // treads
-  ctx.fillStyle = "#1f1f2e";
-  ctx.fillRect(-18, -14, 4, 28);
-  ctx.fillRect(14, -14, 4, 28);
-  // barrel
-  ctx.fillStyle = "#37474f";
-  ctx.fillRect(0, -3, 26, 6);
-  ctx.strokeRect(0, -3, 26, 6);
-  // turret
-  ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2);
-  ctx.fillStyle = "#455a64"; ctx.fill(); ctx.stroke();
-  ctx.restore();
 }

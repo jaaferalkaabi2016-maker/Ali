@@ -1,79 +1,97 @@
-# Stick Party - Web Party Games PRD
+# Stick Party — Web Party Games PRD
 
 ## Original Problem Statement
-بناء لعبة ويب مستوحاة من **Stickman Party 2-4 Players** مع 8+ ألعاب مصغرة، وضع فردي/فرق (2v2)، ودعم لوحة المفاتيح واللمس على نفس الجهاز.
+بناء لعبة ويب مستوحاة من ألعاب الحفلات (Stickman Party style) مع:
+- 8+ ألعاب مصغرة
+- 4 لاعبين دائماً (لاعب بشري واحد + 3 بوتات ذكاء صناعي، أو حتى 4 بشر)
+- وضع فرق 2×2
+- شخصيات stickman متوهجة
+- نظام عملات ومتجر (ألوان/سيارات/دبابات/آثار)
+- نظام ذخيرة 5 طلقات تُعبّأ كل 1.5 ثانية
+- Tank Battle بتحكم خاص (دوران تلقائي + زر واحد فقط)
+- تحكم باللمس: إفلات العصا = إطلاق (بدون زر أكشن منفصل)
+- إعلانات placeholder بين الجولات
+- التحويل لـ APK ونشر في Google Play لاحقاً
 
 ## Architecture
-- **Frontend**: React 19 + HTML5 Canvas (لكل لعبة مصغرة) + Tailwind + CSS متخصص
-- **Backend**: FastAPI + MongoDB (غير مستخدم حالياً - اللعبة تعمل كاملة على الواجهة)
-- **No 3rd-party integrations needed** - pure gameplay
+- React 19 + HTML5 Canvas per minigame
+- Pure frontend: localStorage للعملات والمخزون (لا حاجة لـ backend حالياً)
+- FastAPI + MongoDB جاهزان للاستخدام لاحقاً (Leaderboard, Cloud saves)
 
-## Core Files
+## Files Structure
 ```
 /app/frontend/src/
 ├── App.js
-├── stickman.css                # Game styling, fonts (Bungee + Fredoka)
+├── stickman.css
 ├── components/
-│   ├── GameApp.jsx             # Screen router (lobby/playing)
-│   ├── Lobby.jsx               # Title + setup screen
-│   ├── GameHub.jsx             # Round rotation, intro, results, final
+│   ├── GameApp.jsx        # Router: home/cup/players/grid/playing/shop
+│   ├── Lobby.jsx          # Home + CupSelect + PlayerCount + MiniGameGrid
+│   ├── Shop.jsx           # Tabs: سيارات / دبابات / آثار + ألوان شخصيات
+│   ├── GameHub.jsx        # Intro, AdInterstitial, RoundResult, Final
 │   └── minigames/
-│       ├── _shared.jsx         # Canvas hook, touch controls, scoreboard
-│       ├── TankBattle.jsx
-│       ├── CarRace.jsx
-│       ├── SwordFight.jsx
-│       ├── TugOfWar.jsx
-│       ├── DodgeRun.jsx
-│       ├── Archery.jsx
-│       ├── HotBomb.jsx
-│       └── CoinRush.jsx
+│       ├── _shared.jsx    # TouchControls (release=action), TankButton, AI helpers, ammo
+│       ├── TankBattle.jsx # Auto-rotate, single button, ammo bar
+│       ├── CarRace.jsx    # 3-lap oval + skins + trails
+│       ├── SwordFight.jsx # Side-scroll + platforms + AI
+│       ├── TugOfWar.jsx   # Mash action + AI auto-taps
+│       ├── DodgeRun.jsx   # Obstacle dodging + AI
+│       ├── Archery.jsx    # Aim+charge+release + AI archer
+│       ├── HotBomb.jsx    # Pass bomb + AI chase/flee
+│       └── CoinRush.jsx   # Collect coins + AI pickup
 └── lib/
-    ├── constants.js            # Player colors, keymaps, mini-game list
-    ├── useKeyboard.js          # Shared key state + edge detection
-    ├── useGameLoop.js          # requestAnimationFrame loop
-    ├── useTouchJoystick.js
-    └── draw.js                 # Stickman & canvas helpers
+    ├── constants.js       # Colors, keymaps, MINIGAMES, CUPS
+    ├── store.js           # localStorage: coins, inventory, equipped
+    ├── draw.js            # drawGlowStick, drawCarSkin, drawTankSkin, trails
+    ├── useKeyboard.js
+    └── useGameLoop.js
 ```
 
-## What's Implemented (2026-01)
-- Bright cartoon UI: Bungee logo, Fredoka body, orange sky, bobbing stickmen, cloud decor
-- Title screen → Setup screen → 3-2-1 GO countdown intro → Mini-game → Round result card → Final podium
-- 2-4 players on same device
-- Team mode (2v2) available when 4 players selected
-- Adjustable rounds (3–15) with random mini-game rotation (no repeats until bag empties)
-- 8 playable mini-games, all canvas-based:
-  1. **Tank Battle** — top-down, ricocheting bullets, walls, respawn
-  2. **Car Race** — 3-lap oval track with lap counter
-  3. **Sword Fight** — side-scroller w/ gravity, jumps, platforms, HP
-  4. **Tug of War** — mash action key, rope flag moves toward winners
-  5. **Dodge Run** — per-lane obstacle dodging, last-standing wins
-  6. **Archery** — aim + charge + release, moving targets per lane
-  7. **Hot Bomb** — pass bomb on touch, fuse explodes holder
-  8. **Coin Rush** — collect most coins (bomb coins penalize)
-- Keyboard controls: P1 WASD+Space, P2 Arrows+Enter, P3 IJKL+U, P4 Numpad8456+0
-- Touch controls: virtual joystick + action button in each screen corner per player
-- Scoreboard (HUD) + data-testids throughout
-- All rounds accumulate points; ranked podium + team totals at end
+## Iteration 2 (Jan 2026) — DELIVERED ✅
+- **Glowing Stickman characters** (red/blue/yellow/green glow aura)
+- **New flow**: Home → Select Cup → Number of Players → Select Games → Play
+- **4 Cups**: Random (5r), Championship (8r), 2×2 Team (6r, requires 4), Tank Battle (tank-only)
+- **4 colored P-boxes**: 1P red, 2P blue, 3P yellow, 4P green
+- **Always 4 players** — AI bots fill seats beyond human count
+- **Shop** with 3 tabs:
+  - Cars: Classic (0), Sport (150), Monster (300), Rocket (500)
+  - Tanks: Classic (0), Heavy (200), Sniper (350), Nuke (600)
+  - Trails: None, Fire, Ice, Sparkle, Rainbow (0-400)
+  - Character colors (4 free base)
+- **Coins** (500 starter) in localStorage, +20/round, +50 tournament finish, +100 via "ad"
+- **Ammo system**: 5 shots, +1/1.5s, displayed as dots above unit
+- **Tank Battle special controls** (per user request):
+  - Tank rotates continuously and automatically
+  - Single 🔥 button (NO joystick) for humans
+  - Hold button → tank stops rotating + drives forward in current direction
+  - Press edge → fires bullet
+- **Joystick release = action** on all other games (no separate action button)
+- **AI bots** in every minigame (chase, flee, dodge, aim, collect behaviors)
+- **Ad interstitial** between rounds (5s placeholder, skip after)
+- **Trail particles** behind equipped car/tank (fire, ice, sparkle, rainbow)
 
-## Status
-- ✅ Frontend compiles clean (ESLint only warnings)
-- ✅ Title → Lobby → Tank Battle (2p) verified via automation (movement works)
-- ✅ Title → Lobby → Coin Rush (4p, team mode) verified; 4 joysticks + 4 action buttons render, movement works
+## Verified via Automation ✅
+- Home → Cup Select → Player Count (1P) → Game Grid → Tournament start
+- Tank Battle: 1 human red tank + 3 AI bots (green/blue/yellow) all active
+- Tank firing produces bullets; AI tanks kill each other (score 1-0-1-1)
+- Shop: Tabs work, item cards show price, Classic equipped state
+- 500 coin badge displayed everywhere
 
-## Known Limitations / Backlog (P1–P2)
-- [P1] Sound effects & background music (no audio yet)
-- [P1] Mobile responsive tweaks — touch button sizes fixed; small phones may overlap HUD
-- [P1] Per-game tutorial card (tip under title during intro screen)
-- [P2] Persistent leaderboard via MongoDB (backend unused currently)
-- [P2] Character customization (hats, skins)
-- [P2] Additional mini-games: Paint Splatter, King of the Hill, Hockey, Sumo
-- [P2] Improved AI bots to fill empty seats
+## Known Limitations / Next Iteration
+- [P1] Daily Spin Wheel (deferred to save budget)
+- [P1] Daily / Permanent Missions
+- [P1] SFX + background music
+- [P1] Portrait mobile layout tuning
+- [P2] 4-6 more mini-games inspired by videos (Ghost Attack, Sea Battle, Beach Tennis, Pool Battle)
+- [P2] Capacitor wrapper for APK → Google Play
+- [P2] Real AdMob integration (after APK)
+- [P2] Google Play Billing for premium items (needs $25 developer account)
 
-## Revenue/Engagement Opportunity
-💡 **Shareable match recap**: at the final screen, auto-generate a stylized PNG "match summary" with the podium and mini-game highlights that players can share on social. Great virality loop for a party game — captures the "you had to be there" moment and drives new player acquisition.
+## Revenue Notes
+- Shop items use coins (soft currency). Premium $ items will need Stripe/Google Play Billing later
+- Ad placeholder ready to be swapped with AdMob SDK when APK-wrapped
 
 ## Next Action Items
-1. Gather playtest feedback on mini-game balance (durations, difficulty)
-2. Add SFX (hit sounds, coin pickup, bomb explosion, countdown beeps)
-3. Consider adding 2-3 more mini-games from the video references the user will share
-4. Mobile tuning pass (portrait layout, bigger touch zones)
+1. اختبار المستخدم وجمع تعليقات
+2. لو راض → إضافة عجلة يومية + مهام في التكرار القادم
+3. ثم 4-6 ألعاب مصغرة جديدة (من الفيديوهات المرجعية)
+4. تغليف APK عبر Capacitor للاستعداد لـ Google Play

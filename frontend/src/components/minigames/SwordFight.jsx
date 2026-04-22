@@ -8,7 +8,8 @@ import { drawStickman } from "@/lib/draw";
  * Side-view sword fight with gravity. Last stickman standing wins.
  * Each player has 3 HP. Swing with action key.
  */
-export default function SwordFight({ playerCount, teamMode, onFinish }) {
+import { driveAIBot, tickAmmo, canFire, consumeAmmo } from "./_shared";
+export default function SwordFight({ playerCount = 4, humanCount = 1, teamMode, onFinish }) {
   const { canvasRef, keys, consume, size } = useCanvasGame();
   const touchStateRef = useRef(makeTouchState(playerCount));
   const stateRef = useRef(null);
@@ -44,6 +45,10 @@ export default function SwordFight({ playerCount, teamMode, onFinish }) {
       const p = players[i];
       if (p.hp <= 0) continue;
       p.t += dt;
+      if (i >= humanCount) {
+        const enemies = players.filter((q, j) => j !== i && q.hp > 0 && (!teamMode || q.team !== p.team));
+        driveAIBot(touchStateRef.current[i], p, enemies, dt);
+      }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
       // Move
       p.vx = inp.x * 240;
@@ -161,7 +166,7 @@ export default function SwordFight({ playerCount, teamMode, onFinish }) {
     <div className="sp-canvas-wrap" style={{ background: "#9ecbe0" }} data-testid="game-sword">
       <canvas ref={canvasRef} className="sp-canvas" />
       <Scoreboard playerCount={playerCount} scores={scores} label="❤️ HP" />
-      <TouchControls playerCount={playerCount} touchState={touchStateRef.current} />
+      <TouchControls humanCount={humanCount} touchState={touchStateRef.current} />
     </div>
   );
 }
