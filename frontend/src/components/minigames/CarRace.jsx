@@ -116,32 +116,34 @@ export default function CarRace({ playerCount = 4, humanCount = 1, onFinish }) {
       // AI
       if (i >= humanCount) {
         const cur = closestOnTrack(c.x, c.y, s.track);
-        // target is next segment point
         const aheadIdx = (cur.i + 3) % s.track.length;
         const tg = s.track[aheadIdx];
         const ta = Math.atan2(tg.y - c.y, tg.x - c.x);
         const da = Math.atan2(Math.sin(ta - c.a), Math.cos(ta - c.a));
-        touchStateRef.current[i].vec.dx = Math.max(-1, Math.min(1, da * 2));
-        touchStateRef.current[i].vec.dy = -1;
+        // Varied AI skill: easier/harder steering precision per bot seat
+        const skill = [0.5, 1.0, 1.4][i - humanCount] ?? 1.0;
+        touchStateRef.current[i].vec.dx = Math.max(-1, Math.min(1, da * 1.6 * skill));
+        touchStateRef.current[i].vec.dy = 0; // auto-forward handles this now
       }
       const inp = readPlayerInput(i, keys, consume, touchStateRef.current[i].vec, touchStateRef.current[i].act);
-      const accel = (-inp.y > 0 || inp.action) ? 260 : (inp.y > 0 ? -180 : 0);
-      c.speed += accel * dt;
-      c.speed *= 0.98;
-      c.speed = Math.max(-80, Math.min(260, c.speed));
-      c.a += inp.x * 2.6 * dt * (c.speed >= 0 ? 1 : -1);
+      // AUTO-FORWARD: the car always accelerates on its own (no holding up needed, no reverse)
+      c.speed += 240 * dt;
+      c.speed *= 0.985;
+      c.speed = Math.max(60, Math.min(230, c.speed)); // minimum speed 60 (never stops, never reverses)
+      // Gentler steering — only left/right on joystick matters
+      c.a += inp.x * 1.8 * dt;
       let nx = c.x + Math.cos(c.a) * c.speed * dt;
       let ny = c.y + Math.sin(c.a) * c.speed * dt;
-      // off-track penalty
+      // off-track: very mild penalty, mostly just auto-correct back to road
       const cur = closestOnTrack(nx, ny, s.track);
       if (cur.d > ROAD_WIDTH / 2) {
-        c.speed *= 0.6;
-        // pull back toward nearest track point
+        c.speed *= 0.92; // gentle slowdown
+        // soft auto-steer toward track center
         const pullX = cur.cx, pullY = cur.cy;
         const dx = pullX - c.x, dy = pullY - c.y;
         const l = Math.hypot(dx, dy) || 1;
-        nx = c.x + (dx / l) * Math.abs(c.speed) * dt * 0.5 + Math.cos(c.a) * c.speed * dt * 0.5;
-        ny = c.y + (dy / l) * Math.abs(c.speed) * dt * 0.5 + Math.sin(c.a) * c.speed * dt * 0.5;
+        nx = c.x + Math.cos(c.a) * c.speed * dt * 0.85 + (dx / l) * 40 * dt;
+        ny = c.y + Math.sin(c.a) * c.speed * dt * 0.85 + (dy / l) * 40 * dt;
       }
       c.x = nx; c.y = ny;
 
